@@ -1,4 +1,5 @@
 import { GOLDEN_ANGLE } from "../artworks/voronoi-bloom/bloom.js";
+import selection from "../landing/selection.json" with { type: "json" };
 import { publicSource } from "./citation.mjs";
 
 /**
@@ -198,7 +199,7 @@ export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/gu, (character) => ESCAPES.get(character));
 }
 
-function quoteFor(artwork, quoteCatalog) {
+export function quoteFor(artwork, quoteCatalog) {
   return quoteCatalog.quotes.find((quote) => quote.id === artwork.quoteIds[0]);
 }
 
@@ -429,7 +430,8 @@ export function renderArtworkHead(manifest, quoteCatalog, artwork) {
 export function renderSitemap(manifest) {
   const addresses = [
     manifest.defaults.siteBaseUrl,
-    ...manifest.artworks.map((artwork) => artworkUrl(manifest, artwork))
+    ...manifest.artworks.map((artwork) => artworkUrl(manifest, artwork)),
+    manifest.defaults.siteBaseUrl + selection.path + "/"
   ];
   const entries = addresses
     .map((address) => `  <url>\n    <loc>${escapeHtml(address)}</loc>\n  </url>`)

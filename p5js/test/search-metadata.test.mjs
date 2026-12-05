@@ -26,6 +26,7 @@ import {
   thumbnailHref
 } from "../lib/gallery.mjs";
 import { POST_HASHTAGS, buildPostBody } from "../lib/post-text.mjs";
+import selection from "../landing/selection.json" with { type: "json" };
 import { buildSite } from "../lib/site.mjs";
 
 const { manifest, quoteCatalog } = await loadCatalog();
@@ -34,6 +35,7 @@ const SITE = manifest.defaults.siteBaseUrl;
 const built = await mkdtemp(join(tmpdir(), "generative-art-metadata-"));
 const pages = new Map();
 let sitemap;
+let selectedPageAddress;
 // Whether each address the sitemap lists is a page the build actually wrote. Settled here,
 // while the build is still on disk.
 const served = new Map();
@@ -43,6 +45,8 @@ try {
   for (const artwork of manifest.artworks) {
     pages.set(artwork.id, await readFile(resolve(built, artworkHref(artwork), "index.html"), "utf8"));
   }
+  const exhibit = await readFile(resolve(built, selection.path, "index.html"), "utf8");
+  [selectedPageAddress] = canonicals(exhibit);
   sitemap = await readFile(resolve(built, "sitemap.xml"), "utf8");
   for (const address of locations(sitemap)) {
     const file = resolve(built, address.slice(SITE.length), "index.html");
@@ -175,8 +179,8 @@ test("the sitemap lists every page once, by the address that page names itself",
   assert.ok(sitemap.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
   assert.ok(sitemap.includes('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'));
 
-  const expected = [...pages.values()].flatMap(canonicals);
-  assert.equal(expected.length, manifest.artworks.length + 1);
+  const expected = [...pages.values()].flatMap(canonicals).concat(selectedPageAddress);
+  assert.equal(expected.length, manifest.artworks.length + 2);
   assert.deepEqual(sitemapProblems(locations(sitemap), expected), []);
 
   // And each address is a page the build wrote, inside the project: a sitemap may list only
@@ -189,7 +193,7 @@ test("the sitemap lists every page once, by the address that page names itself",
 test("the sitemap check says no to a sitemap that is wrong", () => {
   // Without these, the check above could pass by never complaining. Each sample is the
   // real list of pages with one fault put into it.
-  const expected = [...pages.values()].flatMap(canonicals);
+  const expected = [...pages.values()].flatMap(canonicals).concat(selectedPageAddress);
   const [first, second] = expected;
 
   assert.deepEqual(sitemapProblems([...expected, second], expected), [`listed twice: ${second}`]);

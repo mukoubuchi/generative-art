@@ -89,28 +89,46 @@ const FONT_TABLES = new Set([
   "hhea", "hmtx", "loca", "maxp", "name", "post", "prep"
 ]);
 
+const isTrueType = bytes => bytes.length >= 12 && bytes.readUInt32BE(0) === 0x00010000;
+
+function trueTypeContents(bytes) {
+  const count = bytes.readUInt16BE(4);
+  const directoryEnd = 12 + count * 16;
+  assert.ok(count > 0 && directoryEnd <= bytes.length, "incomplete font directory");
+  const tables = [];
+  for (let index = 0; index < count; index++) {
+    const entry = 12 + index * 16;
+    const tag = bytes.toString("ascii", entry, entry + 4);
+    const offset = bytes.readUInt32BE(entry + 8);
+    const length = bytes.readUInt32BE(entry + 12);
+    assert.ok(offset >= directoryEnd && offset + length <= bytes.length, tag);
+    tables.push({ tag, data: bytes.subarray(offset, offset + length) });
+  }
+  return { tables };
+}
+
 /**
- * A WOFF2 font's findings: a table outside the list, the format's own metadata and private
- * blocks, and the words of a provenance container. The tables are one Brotli stream, so
- * the words are looked for in the tables as the font holds them, and in the name table's
- * strings as they read, which are UTF-16 and would slip past a byte scan.
+ * Check drawing tables and decoded name records in both font formats. WOFF2 can
+ * also contain metadata and private blocks outside its compressed table stream.
  */
-function woff2Findings(bytes) {
+function fontFindings(bytes) {
+  const woff = isWoff2(bytes);
+  const format = woff ? "WOFF2" : "TrueType";
   const found = [];
-  const { tables, metadata, privateData } = woff2Contents(bytes);
+  const { tables, metadata, privateData } = woff ? woff2Contents(bytes) : trueTypeContents(bytes);
   for (const { tag } of tables) {
-    if (!FONT_TABLES.has(tag)) found.push(`WOFF2 table ${tag.trim()}`);
+    if (!FONT_TABLES.has(tag)) found.push(`${format} table ${tag.trim()}`);
   }
   if (metadata) found.push("WOFF2 metadata");
   if (privateData) found.push("WOFF2 private data");
   for (const { data } of tables) {
     for (const word of data.toString("latin1").match(CONTAINER_WORDS) ?? []) {
-      found.push(`WOFF2 container word ${word.toLowerCase()}`);
+      found.push(`${format} container word ${word.toLowerCase()}`);
     }
   }
   const name = tables.find(({ tag }) => tag === "name");
   for (const { text } of name ? nameStrings(name.data) : []) {
-    for (const word of text.match(CONTAINER_WORDS) ?? []) found.push(`WOFF2 name word ${word.toLowerCase()}`);
+    for (const word of text.match(CONTAINER_WORDS) ?? []) found.push(`${format} name word ${word.toLowerCase()}`);
   }
   return found;
 }
@@ -178,8 +196,8 @@ function findings(bytes, wholeFile = true) {
     for (let unit = 0; unit < traces.seiUnits; unit += 1) found.push("MP4 SEI unit");
   } else if (isGlb(bytes)) {
     found.push(...glbFindings(bytes));
-  } else if (isWoff2(bytes)) {
-    found.push(...woff2Findings(bytes));
+  } else if (isWoff2(bytes) || isTrueType(bytes)) {
+    found.push(...fontFindings(bytes));
   } else {
     found.push("unreadable format");
   }
@@ -312,11 +330,20 @@ test("every refused kind is caught on its frozen specimen, and every admitted fi
   }
 });
 
+test("TrueType checks inspect table tags and reject truncated directories", () => {
+  const face = binaries.get("p5js/landing/fonts/Tinos-400.ttf");
+  assert.deepEqual(fontFindings(face), []);
+  const modified = Buffer.from(face);
+  modified.write("meta", 12, "ascii");
+  assert.deepEqual(fontFindings(modified), ["TrueType table meta"]);
+  assert.throws(() => trueTypeContents(face.subarray(0, 16)), /incomplete font directory/);
+});
+
 test("the binary rule reads every format the tree holds, and each holds a clean picture", () => {
   // A rule that cannot parse a file would pass it by finding nothing: every tracked binary
   // outside the specimens is a PNG, a JPEG, an MP4, a glTF or a font the rule actually walked.
   const specimens = new Set(ALLOWED_FINDINGS.map(([path]) => path));
-  const kinds = { png: 0, jpeg: 0, mp4: 0, glb: 0, embedded: 0, woff2: 0 };
+  const kinds = { png: 0, jpeg: 0, mp4: 0, glb: 0, embedded: 0, woff2: 0, ttf: 0 };
   for (const [file, buffer] of binaries) {
     if (specimens.has(file)) continue;
     if (isPng(buffer)) {
@@ -335,14 +362,15 @@ test("the binary rule reads every format the tree holds, and each holds a clean 
       assert.ok(json.asset, `${file} has no asset the rule could read`);
       // The images it embeds are walked too: the gallery's head carries three textures.
       kinds.embedded += (json.images ?? []).length;
-    } else if (isWoff2(buffer)) {
-      kinds.woff2 += 1;
-      const { tables } = woff2Contents(buffer);
+    } else if (isWoff2(buffer) || isTrueType(buffer)) {
+      const woff = isWoff2(buffer);
+      kinds[woff ? "woff2" : "ttf"] += 1;
+      const { tables } = woff ? woff2Contents(buffer) : trueTypeContents(buffer);
       const cmap = tables.find(({ tag }) => tag === "cmap");
       assert.ok(cmap && cmapCodePoints(cmap.data).size > 0, `${file} maps no character the rule could find`);
     } else {
       assert.fail(`${file} is a binary of a format the rule cannot read`);
     }
   }
-  assert.deepEqual(kinds, { png: 4, jpeg: 0, mp4: 1, glb: 1, embedded: 3, woff2: 5 });
+  assert.deepEqual(kinds, { png: 4, jpeg: 0, mp4: 15, glb: 1, embedded: 3, woff2: 5, ttf: 4 });
 });

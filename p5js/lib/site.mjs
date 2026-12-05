@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { P5JS_DIRECTORY, REPOSITORY_ROOT } from "./catalog.mjs";
 import {
@@ -14,6 +14,9 @@ import {
   renderSitemap,
   shareImageHref
 } from "./gallery.mjs";
+import { buildLanding } from "./landing.mjs";
+import { filmDirectory, verifyReviewedFilms } from "./reviewed-films.mjs";
+import selection from "../landing/selection.json" with { type: "json" };
 import { renderThumbnails } from "./render.mjs";
 
 export const SITE_DIRECTORY = resolve(REPOSITORY_ROOT, "site");
@@ -31,8 +34,7 @@ const COPIES = [
   ["p5js/gallery/character.js", "assets/character.js"],
   ["p5js/gallery/character-3d.js", "assets/character-3d.js"],
   ["p5js/gallery/character", "assets/character"],
-  ["LICENSE", "LICENSE"],
-  ["THIRD_PARTY_LICENSES", "THIRD_PARTY_LICENSES"]
+  ["LICENSE", "LICENSE"]
 ];
 
 /** The library is not in the repository, so it is taken from the pinned npm copy. */
@@ -127,6 +129,23 @@ async function removeSiteDirectory(directory) {
   await rm(directory, { recursive: true, force: true });
 }
 
+async function buildLandingClips(root, manifest) {
+  const landing = resolve(root, selection.path);
+  const destination = resolve(landing, "clips");
+  const names = await verifyReviewedFilms(manifest);
+  const staging = await mkdtemp(resolve(landing, ".clips-"));
+  try {
+    for (const name of names) await cp(resolve(filmDirectory, name), resolve(staging, name));
+    await mkdir(destination, { recursive: true });
+    for (const name of names) await rename(resolve(staging, name), resolve(destination, name));
+    for (const name of await readdir(destination)) {
+      if (name.endsWith(".mp4") && !names.includes(name)) await rm(resolve(destination, name));
+    }
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
 export async function buildSite(manifest, quoteCatalog, options = {}) {
   const directory = options.directory ?? SITE_DIRECTORY;
   if (options.clean) {
@@ -147,6 +166,7 @@ export async function buildSite(manifest, quoteCatalog, options = {}) {
   }
 
   await prepareArtworkPages(directory, manifest, quoteCatalog, options.build);
+  await buildLanding(directory, manifest, quoteCatalog, options.build, options.thumbnailWidth ?? THUMBNAIL_WIDTH);
   await writeFile(resolve(directory, "sitemap.xml"), renderSitemap(manifest), "utf8");
 
   const vendorTarget = resolve(directory, VENDOR_DESTINATION);
@@ -179,5 +199,8 @@ export async function buildSite(manifest, quoteCatalog, options = {}) {
     }
   }
 
+  if (options.clips ?? (options.thumbnails !== false)) {
+    await buildLandingClips(directory, manifest);
+  }
   return { directory, thumbnails: thumbnails.length, shareImages: thumbnails.length };
 }

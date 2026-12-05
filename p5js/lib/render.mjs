@@ -29,7 +29,8 @@ const CONTENT_TYPES = new Map([
   [".js", "text/javascript; charset=utf-8"],
   [".json", "application/json; charset=utf-8"],
   [".mjs", "text/javascript; charset=utf-8"],
-  [".woff2", "font/woff2"]
+  [".woff2", "font/woff2"],
+  [".mp4", "video/mp4"]
 ]);
 
 function serveFile(response, path) {
@@ -345,9 +346,9 @@ async function openArtworkPage(browser, serverBaseUrl, artwork, scale, extraPara
   return { page, outputSize };
 }
 
-async function renderArtworkPage(browser, serverBaseUrl, manifest, artwork) {
+async function renderArtworkPage(browser, serverBaseUrl, manifest, artwork, directory) {
   const defaults = manifest.defaults;
-  const artifactPath = repositoryPath(artwork.render.artifact);
+  const artifactPath = directory ? join(directory, basename(artwork.render.artifact)) : repositoryPath(artwork.render.artifact);
   await mkdir(dirname(artifactPath), { recursive: true });
 
   const { page, outputSize } = await openArtworkPage(
@@ -489,11 +490,11 @@ async function withBrowserSession(run) {
   }
 }
 
-export async function renderArtworks(manifest, artworks) {
+export async function renderArtworks(manifest, artworks, directory) {
   return await withBrowserSession(async (browser, serverBaseUrl) => {
     const results = [];
     for (const artwork of artworks) {
-      results.push(await renderArtworkPage(browser, serverBaseUrl, manifest, artwork));
+      results.push(await renderArtworkPage(browser, serverBaseUrl, manifest, artwork, directory));
     }
     return results;
   });

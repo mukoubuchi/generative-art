@@ -37,7 +37,12 @@ function jobText(text, name) {
 /** What keeps a browser job from running in the image the lockfile pins, as complaints. */
 function browserJobProblems(text, pinned) {
   const problems = [];
-  for (const name of BROWSER_JOBS) {
+  const browserJobs = new Set(BROWSER_JOBS);
+  for (const [, name] of text.matchAll(/^ {2}([a-z][a-z-]*):$/gmu)) {
+    const job = jobText(text, name);
+    if (job && /(?:npx playwright|npm run (?:render|site|smoke)(?:[:\s]|$))/mu.test(job)) browserJobs.add(name);
+  }
+  for (const name of browserJobs) {
     const job = jobText(text, name);
     if (job === null) {
       problems.push(`${name}: no such job`);
@@ -114,6 +119,9 @@ test("the checks say no to a workflow that is wrong", () => {
     "      - name: Install browsers\n        run: npx playwright install --with-deps chromium\n\n      - name: Run unit tests\n"
   );
   assert.ok(browserJobProblems(installing, PINNED).includes("build: installs browser system libraries of its own"));
+
+  const extraCapture = workflow.replace("jobs:\n", "jobs:\n  clips:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run render --prefix p5js -- --landing\n");
+  assert.ok(browserJobProblems(extraCapture, PINNED).includes("clips: does not run in a container"));
 
   const otherUser = workflow.replace("--user 1001 --ipc=host", "--user 10010 --ipc=host");
   assert.ok(browserJobProblems(otherUser, PINNED).includes("build: its container does not start as user 1001"));

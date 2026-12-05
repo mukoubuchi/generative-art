@@ -1,0 +1,433 @@
+import { isPlaying, playbackChanges } from "./player.js";
+
+const tilt = (48 * Math.PI) / 180;
+const dwell = 4500,
+  travel = 840;
+export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, choose, stopFilm }) {
+  const eye = 2;
+  const rise = Math.sin(tilt);
+  const home = well.parentElement;
+  const pane = document.createElement("div");
+  pane.className = "work-roll";
+  pane.hidden = true;
+  pane.innerHTML =
+    '<div class="roll-stage" role="group" aria-label="Artwork carousel"><div class="roll-track"></div></div><nav class="roll-nav" aria-label="Carousel controls"><button class="roll-step" type="button" aria-label="Previous artwork">←</button><output aria-label="Selection"></output><button class="roll-step" type="button" aria-label="Next artwork">→</button></nav>';
+  stage.prepend(pane);
+  const field = pane.querySelector(".roll-stage"),
+    track = pane.querySelector(".roll-track");
+  const count = works.length,
+    step = (Math.PI * 2) / count;
+  const counter = pane.querySelector("output");
+  let lastArtworkTouch;
+  let touchInput = false;
+  const cards = works.map((work, index) => {
+    const item = document.createElement("div");
+    item.className = "roll-card";
+    const photo = new Image();
+    photo.src = work.src;
+    photo.alt = "";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.tabIndex = -1;
+    item.dataset.work = work.id;
+    button.setAttribute("aria-label", work.title);
+    button.addEventListener("click", event => {
+      if (touchInput && event.detail > 0) {
+        if (!animation && index === selected) {
+          lastArtworkTouch = { x: event.clientX, y: event.clientY };
+          return;
+        }
+        // A repeated tap at the old front position should not select a passing card.
+        if (animation && lastArtworkTouch
+          && Math.hypot(event.clientX - lastArtworkTouch.x, event.clientY - lastArtworkTouch.y) <= 12) return;
+      }
+      turn(index);
+    });
+    item.append(photo, button);
+    field.append(item);
+    return { item, button, photo };
+  });
+  const mod = (x) => ((x % count) + count) % count;
+  let active = false,
+    guestSlot = -1,
+    selected = 0,
+    phase = 0,
+    animation = null,
+    hover = false,
+    focus = false,
+    inView = true;
+  let keyboardInput = true;
+  let radius = 0,
+    base = 0,
+    centerY = 0;
+  let frozen = false;
+  let timer = 0,
+    raf = 0,
+    lastTime = null,
+    remaining = dwell,
+    timerStart = null,
+    width = 0;
+  function restoreSlot() {
+    if (guestSlot < 0) return;
+    cards[guestSlot].photo.src = works[guestSlot].src;
+    guestSlot = -1;
+  }
+  function blocked() {
+    return count < 2 || !active || !inView || frozen || document.hidden || reduced.matches || !isPlaying() || hover || focus;
+  }
+  function stopClock() {
+    if (timerStart !== null) remaining = Math.max(0, remaining - (performance.now() - timerStart));
+    timerStart = null;
+    clearTimeout(timer);
+    timer = 0;
+    cancelAnimationFrame(raf);
+    raf = 0;
+    lastTime = null;
+  }
+  function schedule() {
+    stopClock();
+    if (!active || frozen || document.hidden || !inView) return;
+    if (animation) {
+      raf = requestAnimationFrame(tick);
+    } else if (!blocked()) {
+      timerStart = performance.now();
+      timer = setTimeout(() => {
+        timerStart = null;
+        if (!blocked()) turn(selected + 1);
+      }, remaining);
+    }
+  }
+  function draw() {
+    if (!width) return;
+    const geometry = works.map((work, i) => {
+      const angle = (i - phase) * step,
+        depth = Math.cos(angle),
+        scale = eye / (eye - depth * Math.cos(tilt));
+      return {
+        depth,
+        scale,
+        x: width * 0.5 + radius * Math.sin(angle) * scale,
+        y: centerY + radius * depth * rise * scale,
+      };
+    });
+    const front = mod(Math.round(phase)),
+      nearest = geometry[front].depth;
+    geometry.forEach(({ depth, scale, x, y }, i) => {
+      const { item, button } = cards[i],
+        h = i === guestSlot ? base : (base * works[i].height) / works[i].width;
+      const loss = Math.pow(Math.max(0, (nearest - depth) / 2), 0.55);
+      const panelScale = scale * (0.54 + 0.46 * Math.max(0, depth) ** 10);
+      item.style.width = base + "px";
+      item.style.height = h + "px";
+      const left = x - base / 2;
+      const top = y - h / 2;
+      const yaw = Math.sin((i - phase) * step) * 40;
+      item.style.transform = `translate(${left}px, ${top}px) scale(${panelScale}) rotateY(${yaw}deg)`;
+      item.style.zIndex = String(2 + Math.round((1 + depth) * 10000) + (i === front ? 1 : 0));
+      item.style.setProperty("--depth-brightness", String(1 - 0.8 * loss));
+      button.setAttribute("aria-pressed", String(i === front));
+    });
+    counter.textContent = String(front + 1).padStart(2, "0") + " / " + count;
+    field.dataset.front = front === guestSlot && !animation ? guest.id : works[front].id;
+    field.dataset.phase = phase.toFixed(5);
+    if (front !== selected) {
+      selected = front;
+      choose(works[front]);
+    }
+  }
+  function arrange() {
+    if (pane.hidden) return;
+    width = field.getBoundingClientRect().width;
+    const k = Math.cos(tilt) / eye;
+    // Include the header and controls in the first-screen height budget.
+    const top =
+      stage.getBoundingClientRect().top + scrollY + parseFloat(getComputedStyle(stage).paddingTop);
+    const controls = pane.querySelector(".roll-nav").getBoundingClientRect().height;
+    const artworkHeightFactor = ((1 - k) * (rise / 1.4425 + 0.54 / 2)) / (1 + k) + rise / 1.4425 + 0.5;
+    const heightLimit = (innerHeight - top - controls - 16 - 5) / artworkHeightFactor;
+    const front = Math.max(
+      1,
+      Math.min(422, 160.247 + 0.204494 * innerWidth, (width - 2) / 1.527, heightLimit),
+    );
+    base = front * (1 - k);
+    field.style.setProperty("--front-scale", String(1 / (1 - k)));
+    field.style.setProperty("--front-inverse", String(1 - k));
+    radius = base / 1.4425;
+    centerY = 8 + (radius * rise + (base * 0.54) / 2) / (1 + k);
+    field.style.height = Math.ceil(centerY + (radius * rise + base / 2) / (1 - k) + 8) + "px";
+    const r = radius;
+    const semiX = r / Math.sqrt(1 - k * k),
+      semiY = (r * rise) / (1 - k * k);
+    Object.assign(track.style, {
+      left: width * 0.5 - semiX + "px",
+      top: centerY + semiY * k - semiY + "px",
+      width: 2 * semiX + "px",
+      height: 2 * semiY + "px",
+    });
+    draw();
+  }
+  function reserveText() {
+    if (!active) return;
+    for (const [id, property] of [
+      ["work-title", "title"],
+      ["hero-quote", "quote"],
+      ["attribution", "source"],
+    ]) {
+      const el = document.getElementById(id);
+      const probe = el.cloneNode(false);
+      probe.removeAttribute("tabindex");
+      probe.setAttribute("aria-hidden", "true");
+      Object.assign(probe.style, {
+        position: "absolute",
+        visibility: "hidden",
+        pointerEvents: "none",
+        width: el.getBoundingClientRect().width + "px",
+        minHeight: "0",
+        height: "auto",
+        margin: "0",
+      });
+      el.after(probe);
+      let h = 0;
+      for (const w of [...works, guest]) {
+        probe.textContent = w[property];
+        h = Math.max(h, probe.getBoundingClientRect().height);
+      }
+      probe.remove();
+      el.style.minHeight = h + "px";
+    }
+  }
+  function tick(now) {
+    if (!animation) return;
+    if (lastTime !== null) animation.elapsed += now - lastTime;
+    lastTime = now;
+    const t = Math.min(1, animation.elapsed / animation.duration);
+    phase = animation.from + (animation.to - animation.from) * (t * t * (3 - 2 * t));
+    draw();
+    if (t < 1) {
+      raf = requestAnimationFrame(tick);
+      return;
+    }
+    lastArtworkTouch = null;
+    restoreSlot();
+    phase = mod(animation.to);
+    animation = null;
+    field.dataset.moving = "false";
+    selected = mod(Math.round(phase));
+    draw();
+    choose(works[selected]);
+    remaining = dwell;
+    schedule();
+  }
+  function turn(index) {
+    if (!active || (animation && mod(index) === mod(animation.to))) return;
+    stopClock();
+    const target = mod(index),
+      dist = mod(target - phase + count / 2) - count / 2;
+    if (Math.abs(dist) < 0.00001 && !animation) {
+      schedule();
+      return;
+    }
+    remaining = dwell;
+    if (reduced.matches) {
+      restoreSlot();
+      animation = null;
+      phase = selected = target;
+      field.dataset.moving = "false";
+      choose(works[target]);
+      draw();
+      schedule();
+      return;
+    }
+    stopFilm();
+    animation = {
+      from: phase,
+      to: phase + dist,
+      elapsed: 0,
+      duration: travel * Math.min(1.7, Math.sqrt(Math.max(1, Math.abs(dist)))),
+    };
+    field.dataset.moving = "true";
+    schedule();
+  }
+  const previous = () => turn(Math.round(animation?.to ?? phase) - 1);
+  const next = () => turn(Math.round(animation?.to ?? phase) + 1);
+  const buttons = pane.querySelectorAll(".roll-step");
+  buttons[0].onclick = previous;
+  buttons[1].onclick = next;
+  pane.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    if (field.contains(document.activeElement))
+      buttons[event.key === "ArrowLeft" ? 0 : 1].focus({ preventScroll: true });
+    (event.key === "ArrowLeft" ? previous : next)();
+  });
+  // Events inside an artwork frame do not bubble into the cover.
+  pane.addEventListener("artwork-pointer", event => {
+    inputMode(false);
+    if (event.detail.x !== undefined) lastArtworkTouch = event.detail;
+    pointerType(event.detail);
+  });
+  function pointerType(e) {
+    touchInput = e.pointerType === "touch";
+    pane.toggleAttribute("data-mouse", !touchInput);
+    setHover(!touchInput);
+  }
+  function setHover(value) {
+    if (hover === value) return;
+    hover = value;
+    if (!animation) schedule();
+  }
+  pane.addEventListener("pointerenter", pointerType);
+  pane.addEventListener("pointerdown", pointerType);
+  pane.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "touch" && !hover) {
+      pointerType(e);
+    }
+  });
+  pane.addEventListener("pointerleave", () => {
+    pane.removeAttribute("data-mouse");
+    setHover(false);
+  });
+  function inputMode(keyboard) {
+    keyboardInput = keyboard;
+    holdFocus(keyboard && [...buttons].includes(document.activeElement));
+  }
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) inputMode(true);
+    },
+    true,
+  );
+  document.addEventListener("pointerdown", () => inputMode(false), true);
+  document.addEventListener(
+    "pointermove",
+    (e) => {
+      if (keyboardInput && (e.movementX || e.movementY)) inputMode(false);
+    },
+    true,
+  );
+  function holdFocus(held) {
+    if (focus !== held) {
+      focus = held;
+      schedule();
+    }
+  }
+  pane.addEventListener("focusin", () => holdFocus(keyboardInput && [...buttons].includes(document.activeElement)));
+  pane.addEventListener("focusout", (e) => holdFocus(keyboardInput && [...buttons].includes(e.relatedTarget)));
+  playbackChanges.addEventListener("change", schedule);
+  document.addEventListener("visibilitychange", schedule);
+  document.addEventListener("freeze", () => {
+    frozen = true;
+    schedule();
+  });
+  document.addEventListener("resume", () => {
+    frozen = false;
+    schedule();
+  });
+  window.addEventListener("pagehide", () => {
+    frozen = true;
+    schedule();
+  });
+  window.addEventListener("pageshow", () => {
+    frozen = false;
+    schedule();
+  });
+  const observer = new IntersectionObserver(([entry]) => {
+    inView = entry.isIntersecting;
+    schedule();
+  });
+  observer.observe(field);
+  function fitViewport() {
+    if (active) {
+      arrange();
+      reserveText();
+    }
+  }
+  const resize = new ResizeObserver(fitViewport);
+  resize.observe(field);
+  window.addEventListener("resize", fitViewport);
+  document.fonts.ready.then(fitViewport);
+  reduced.addEventListener("change", () => {
+    if (reduced.matches && animation) {
+      const i = mod(Math.round(phase));
+      restoreSlot();
+      animation = null;
+      phase = selected = i;
+      field.dataset.moving = "false";
+      choose(works[i]);
+      draw();
+    }
+    schedule();
+  });
+  function leave() {
+    active = false;
+    lastArtworkTouch = null;
+    hover = false;
+    focus = false;
+    pane.removeAttribute("data-mouse");
+    well.querySelector("a").removeAttribute("tabindex");
+    animation = null;
+    stopClock();
+    remaining = dwell;
+    field.dataset.moving = "false";
+    pane.hidden = true;
+    stage.classList.remove("rolling-cover");
+    restoreSlot();
+    if (well.parentElement !== home) home.prepend(well);
+    for (const id of ["work-title", "hero-quote", "attribution"])
+      document.getElementById(id).style.removeProperty("min-height");
+  }
+  return {
+    get moving() {
+      return Boolean(animation);
+    },
+    leave,
+    place(work) {
+      const cover = gallerySwitch.getAttribute("aria-checked") === "false";
+      const visiting = cover && work.id === guest.id;
+      const index = visiting ? selected : works.findIndex(w => w.id === work.id);
+      if (!cover || index < 0) {
+        leave();
+        return;
+      }
+      const entering = !active;
+      active = true;
+      stage.classList.add("rolling-cover");
+      pane.hidden = false;
+      if (visiting) {
+        lastArtworkTouch = null;
+        guestSlot = selected;
+        cards[guestSlot].photo.src = guest.src;
+        animation = null;
+        field.dataset.moving = "false";
+        phase = selected;
+        stopClock();
+        remaining = dwell;
+        draw();
+        schedule();
+      }
+      if (!animation) {
+        if (!visiting) restoreSlot();
+        selected = index;
+        phase = index;
+      }
+      well.querySelector("a").tabIndex = -1;
+      const card = cards[index];
+      if (well.parentElement !== card.item) {
+        const focused = document.activeElement;
+        if (card.item.moveBefore) card.item.moveBefore(well, card.button);
+        else {
+          card.item.insertBefore(well, card.button);
+          if (well.contains(focused)) focused.focus({ preventScroll: true });
+        }
+      }
+      if (entering) {
+        field.dataset.moving = "false";
+        remaining = dwell;
+        arrange();
+        reserveText();
+        schedule();
+      }
+    },
+  };
+}

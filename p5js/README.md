@@ -1012,7 +1012,17 @@ npm run preview
 
 `npm run preview` serves the built site at `http://127.0.0.1:4173/generative-art/`, under a path prefix rather than at the root of the host, which is how GitHub Pages serves a project site. Use it rather than opening `site/index.html` from the file system: the artwork pages load their sketches as modules, and a browser refuses to fetch a module over `file://`, so every artwork would come up blank. The index page works either way, but only the drawing of the head appears there — the model that replaces it is a module too.
 
-`npm run site` builds `site/`: an index page generated from the manifest, the artwork pages copied with their repository paths intact, the thumbnails and share images, a sitemap, the pinned copies of p5.js and three.js, and the two license files. Nothing it produces is committed, and `--clean` is opt-in so a build never removes anything unless it is asked to.
+`npm run site` builds `site/`: an index page generated from the manifest, the artwork pages copied with their repository paths intact, the thumbnails and share images, a sitemap, the pinned copies of p5.js and three.js, and the two license files. Build outputs stay outside version control. Use `--clean` to rebuild the whole output directory.
+
+The exhibition at `landing/` uses the same artwork records, quotations and thumbnails. Its categories, representatives, cover rows and additional playback selections are in `landing/selection.json`. The build verifies the selected MP4 files against their source fingerprints and copies them from `films/` to `site/landing/clips/`. Review and commit these files together with their checksums. After a change to a selected work, its capture settings, shared rendering code, fonts or browser dependencies, refresh the films from `p5js/` with the standard renderer:
+
+```bash
+npm run render -- --landing
+npm run site -- --clean
+npm run smoke:landing
+```
+
+Only rendering the films requires ffmpeg and ffprobe. The site build uses the reviewed bytes.
 
 The index has no hand-written list of artworks. It is generated from `manifest.json` and `quotes.json`, so an artwork that is registered always appears with a link and a quotation, and one that is not registered cannot appear at all. Because the artwork tree keeps its repository path, a card's link is the same URL that `interactiveBaseUrl` and `interactivePath` produce for a post; a test asserts the two agree rather than trusting them to.
 

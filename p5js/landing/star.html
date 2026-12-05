@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Troubling of a Star</title>
+  <link rel="stylesheet" href="../p5js/artworks/shared.css">
+  <script type="importmap">
+    {
+      "scopes": {
+        "../p5js/artworks/turn-it-and-turn-it/sketch.js": {
+          "../p5js/artworks/shared/key-hint.js": "./turn-legend.js"
+        },
+        "../p5js/artworks/pulse-button/sketch.js": {
+          "../p5js/artworks/pulse-button/bell.js": "./button-score.js"
+        },
+        "../p5js/artworks/troubling-of-a-star/sketch.js": {
+          "../p5js/artworks/troubling-of-a-star/network.js": "./star-cursor.js"
+        }
+      }
+    }
+  </script>
+</head>
+<body>
+  <main id="artwork" style="--art-w: 680; --art-h: 680"></main>
+  <script src="../p5js/vendor/p5.min.js"></script>
+  <script type="module" src="./sketch-frame.js"></script>
+</body>
+</html>

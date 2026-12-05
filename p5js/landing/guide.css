@@ -1,0 +1,59 @@
+
+#pull-guide { left: 50%; top: 33.823529%; }
+#pull-guide {
+  --guide-ink: #e4d6bc;
+  --corner-size: 6px;
+  position: absolute;
+  z-index: 1;
+  width: clamp(21px, 5.8vw, 29px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  background:
+    linear-gradient(var(--guide-ink), var(--guide-ink)) left top / var(--corner-size) 1.5px,
+    linear-gradient(var(--guide-ink), var(--guide-ink)) right top / var(--corner-size) 1.5px,
+    linear-gradient(var(--guide-ink), var(--guide-ink)) left bottom / var(--corner-size) 1.5px,
+    linear-gradient(var(--guide-ink), var(--guide-ink)) right bottom / var(--corner-size) 1.5px,
+    linear-gradient(var(--guide-ink), var(--guide-ink)) left top / 1.5px var(--corner-size),
+    linear-gradient(var(--guide-ink), var(--guide-ink)) right top / 1.5px var(--corner-size),
+    linear-gradient(var(--guide-ink), var(--guide-ink)) left bottom / 1.5px var(--corner-size),
+    linear-gradient(var(--guide-ink), var(--guide-ink)) right bottom / 1.5px var(--corner-size);
+  background-repeat: no-repeat;
+}
+#pull-guide[hidden] { display: none; }
+#pull-guide i {
+  position: absolute;
+  left: calc(100% + 4px);
+  bottom: calc(100% + 4px);
+  width: clamp(15px, 5vw, 22px);
+  height: 1.5px;
+  background: var(--guide-ink);
+  transform-origin: left center;
+  transform: rotate(-35deg);
+}
+#pull-guide i::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: 0;
+  width: 7px;
+  height: 7px;
+  border-top: 1.5px solid var(--guide-ink);
+  border-right: 1.5px solid var(--guide-ink);
+  transform: rotate(45deg);
+}
+#pull-guide span {
+  position: absolute;
+  left: calc(100% + 12px);
+  top: 0;
+  color: var(--guide-ink);
+  font: 12px/1.2 "Inter Legend", sans-serif;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #pull-guide i { animation: show-pull 2s ease-in-out infinite; }
+}
+@keyframes show-pull {
+  0%, 20%, 90%, 100% { transform: rotate(-35deg) translateX(0); }
+  55%, 70% { transform: rotate(-35deg) translateX(15px); }
+}

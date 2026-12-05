@@ -2,7 +2,7 @@
 .DS_Store
 # Node.js
 node_modules/
-# Generated output; nothing rendered is committed
+# Local exports; reviewed exhibition films live under p5js/films
 exports/*
 !exports/.gitkeep
 # The Pages site, built from the manifest at deploy time; the p5 library is copied into it

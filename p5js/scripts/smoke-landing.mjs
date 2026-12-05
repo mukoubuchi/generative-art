@@ -1,0 +1,458 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { startStaticServer, THUMBNAIL_HINT_SCALE } from "../lib/render.mjs";
+import { SITE_DIRECTORY } from "../lib/site.mjs";
+import selection from "../landing/selection.json" with { type: "json" };
+
+function exposedPoint(card) {
+  return card.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    for (let y = r.top + 2; y < r.bottom; y += 4) {
+      for (let x = r.left + 2; x < r.right; x += 4) {
+        if (el.contains(document.elementFromPoint(x, y))) return {x, y};
+      }
+    }
+  });
+}
+
+async function checkCover(page, width) {
+  const field = page.locator(".roll-stage");
+  const expected = [selection.representatives.all, ...selection.selections.flat()];
+  assert.deepEqual(await field.locator(".roll-card").evaluateAll(cards => cards.map(c => c.dataset.work)), expected);
+  assert.equal(await page.getByRole("button", { name: "Auto advance" }).count(), 0);
+  const next = page.getByRole("button", { name: "Next artwork" });
+  const previous = page.getByRole("button", { name: "Previous artwork" });
+  const front = () => field.getAttribute("data-front");
+  const settled = id => page.waitForFunction(id => {
+    const ring = document.querySelector(".roll-stage");
+    return ring.dataset.front === id && ring.dataset.moving === "false";
+  }, id);
+
+  // Enter partway through an automatic turn. Only the following dwell may pause.
+  await page.waitForFunction(() => document.querySelector(".roll-stage").dataset.moving === "true");
+  const box = await field.boundingBox();
+  await page.mouse.move(box.x + 2, box.y + 2);
+  await settled(expected[1]);
+  const card = field.locator(".roll-card").first();
+  const point = await exposedPoint(card);
+  assert.ok(point, "The previous card needs a selectable area");
+  const filter = () => card.evaluate(el => getComputedStyle(el).filter);
+  const shaded = await filter();
+  assert.notEqual(shaded, "brightness(1)");
+  await page.mouse.move(point.x, point.y);
+  assert.equal(await filter(), "brightness(1)");
+  await page.mouse.click(point.x, point.y);
+  await settled(expected[0]);
+  assert.equal(await card.evaluate(el => [el, ...el.querySelectorAll("*")]
+    .every(node => getComputedStyle(node).outlineStyle === "none")), true);
+  await page.mouse.move(1, 1);
+
+  // The arrows remain in place as the artwork and its film are exchanged.
+  await page.locator("#explore-btn").focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await previous.evaluate(el => el === document.activeElement));
+  await page.keyboard.press("ArrowLeft");
+  await settled(expected.at(-1));
+  await page.keyboard.press("Tab");
+  assert.ok(await next.evaluate(el => el === document.activeElement));
+  await page.keyboard.press("ArrowRight");
+  await settled(expected[0]);
+  assert.ok(await next.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle !== "none"));
+  await page.waitForTimeout(4700);
+  assert.equal(await front(), expected[0]);
+  assert.equal(await field.getAttribute("data-moving"), "false");
+  await page.keyboard.press("Tab");
+
+  await settled(expected[1]);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const viewport = page.viewportSize();
+  for (const height of width === 1280 ? [650, 720, 800] : [664, 800]) {
+    await page.setViewportSize({width, height});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const rows = await field.evaluate(ring => {
+      const cards = [...ring.querySelectorAll(".roll-card")];
+      const next = document.querySelector('[aria-label="Next artwork"]');
+      return cards.map(() => {
+        const front = ring.querySelector('[aria-pressed="true"]').parentElement;
+        for (const card of cards) {
+          const button = card.querySelector(":scope > button");
+          if (getComputedStyle(button).cursor !== (card === front ? "default" : "pointer")) {
+            throw new Error("Incorrect cursor on " + card.dataset.work);
+          }
+        }
+        const toggle = document.querySelector("#film-switch");
+        if (!toggle.checkVisibility() || toggle.disabled || toggle.textContent.trim() !== "Paused") {
+          throw new Error("Missing paused cover switch for " + front.dataset.work);
+        }
+        if (document.querySelector("video:not([hidden])")?.paused === false) {
+          throw new Error("Film playing after a paused selection");
+        }
+        const r = front.getBoundingClientRect();
+        const nav = document.querySelector(".roll-nav").getBoundingClientRect();
+        const top = document.querySelector("#work-title").getBoundingClientRect().top;
+        const visible = cards.every(c => {
+          const b = c.getBoundingClientRect();
+          return b.left >= 0 && b.right <= innerWidth;
+        });
+        const row = [r.width, r.bottom + scrollY, nav.bottom + scrollY, top + scrollY, visible, ring.dataset.moving];
+        next.click();
+        return row;
+      });
+    });
+    for (const [cardWidth, bottom, controls, title, visible, moving] of rows) {
+      assert.ok(bottom <= height && controls <= height && visible, JSON.stringify({width,height,cardWidth,bottom,controls,visible}));
+      assert.equal(title, rows[0][3]);
+      assert.equal(moving, "false");
+      if (width === 390 || height === 800) assert.equal(Math.round(cardWidth), width === 390 ? 240 : 422);
+    }
+  }
+  await page.setViewportSize(viewport);
+  const previousFront = await front();
+  for (const [id, title] of [["pulse-button", "Temple Bell"], ["turn-it-and-turn-it", "Turn It and Turn It"]]) {
+    for (const input of ["click", "Enter", "Space"]) {
+      await field.locator('[data-work="' + id + '"] > button').evaluate(button => button.click());
+      const activate = field.getByRole("button", {name: "Activate " + title, exact: true});
+      assert.equal(await field.locator("iframe").count(), 0);
+      if (input === "click") await activate.click();
+      else {
+        await activate.focus();
+        await page.keyboard.press(input);
+      }
+      await page.waitForFunction(id => {
+        const state = document.querySelector(".roll-stage iframe")?.contentWindow.__ARTWORK_STATE__;
+        return id === "pulse-button" ? state?.ringCount > 0 : state?.atRest === false;
+      }, id);
+      assert.equal(await page.locator("#film-switch").getAttribute("aria-checked"), "false");
+      await next.click();
+    }
+  }
+  await field.locator('[data-work="' + previousFront + '"] > button').evaluate(button => button.click());
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+}
+
+async function checkInteractiveWorks(page) {
+  const field = page.locator(".roll-stage");
+  const toggle = page.locator("#film-switch");
+  if (await toggle.getAttribute("aria-checked") === "true") await toggle.click();
+  for (const id of ["if-it-is-hidden", "pulse-button", "turn-it-and-turn-it"]) {
+    await field.locator('[data-work="' + id + '"] > button').evaluate(button => button.click());
+    const frame = page.frameLocator(".roll-stage iframe");
+    await frame.locator("canvas").waitFor();
+    const child = await (await field.locator("iframe").elementHandle()).contentFrame();
+    const canvas = frame.locator("canvas");
+    if (id === "if-it-is-hidden") {
+      await child.waitForFunction(() => window.__ARTWORK_READY__);
+      const paused = await child.evaluate(() => window.__ARTWORK_STATE__.frameIndex);
+      await page.waitForTimeout(300);
+      assert.equal(await child.evaluate(() => window.__ARTWORK_STATE__.frameIndex), paused);
+      await toggle.click();
+      await canvas.hover();
+      await page.mouse.down();
+      await child.waitForFunction(() => window.__ARTWORK_STATE__.held);
+      const stopped = await child.evaluate(() => window.__ARTWORK_STATE__.frameIndex);
+      await page.waitForTimeout(150);
+      assert.equal(await child.evaluate(() => window.__ARTWORK_STATE__.frameIndex), stopped);
+      await page.mouse.up();
+      await child.waitForFunction(n => window.__ARTWORK_STATE__.frameIndex !== n, stopped);
+      await toggle.click();
+    } else {
+      await toggle.click();
+      await canvas.hover();
+      if (id === "pulse-button") {
+        await child.waitForFunction(() => window.__ARTWORK_STATE__.ringCount === 1);
+        await canvas.click();
+        await child.waitForFunction(() => window.__ARTWORK_STATE__.ringCount >= 2);
+      } else {
+        await child.waitForFunction(() => window.__ARTWORK_STATE__.turningSeconds > 1);
+        await canvas.click();
+        await child.waitForFunction(() => window.__ARTWORK_STATE__.turningSeconds < .5);
+        await child.waitForFunction(() => window.__ARTWORK_STATE__.turningSeconds >= .5);
+      }
+      await toggle.click();
+    }
+    const start = await field.evaluate(element => {
+      const poster = element.querySelector('[aria-pressed="true"]').parentElement.querySelector("img");
+      document.querySelector('[aria-label="Next artwork"]').click();
+      return [element.dataset.moving, element.querySelectorAll("iframe, video").length,
+        getComputedStyle(element.querySelector(".hero-work-well")).visibility, poster.currentSrc, poster.naturalWidth, document.querySelector("#try-star").disabled];
+    });
+    assert.deepEqual(start.slice(0, 3), ["true", 0, "hidden"]);
+    assert.equal(start[5], true);
+    assert.ok(start[3].endsWith("/" + id + ".jpg") && start[4] > 0);
+    await page.waitForFunction(() => document.querySelector(".roll-stage").dataset.moving === "false");
+  }
+}
+
+async function checkCoverLegendSizes(page, url) {
+  const reference = await page.context().browser().newPage();
+  function relativePlate() {
+    const box = window.__KEY_HINT_BOUNDS__;
+    return [box.left, box.top, box.width, box.height].map(value => value / box.canvas.width);
+  }
+  try {
+    for (const id of ["if-it-is-hidden", "pulse-button", "troubling-of-a-star"]) {
+      const source = new URL("../p5js/artworks/" + id + "/index.html", url);
+      source.search = new URLSearchParams({capture: "1", hint: "1", hintScale: THUMBNAIL_HINT_SCALE});
+      await reference.goto(source.href);
+      await reference.waitForFunction(() => window.__KEY_HINT_BOUNDS__);
+      const expected = await reference.evaluate(relativePlate);
+      if (id === "troubling-of-a-star") await page.locator("#try-star").click();
+      else await page.locator('.roll-card[data-work="' + id + '"] > button').evaluate(b => b.click());
+      const surface = page.locator(".roll-stage .art-surface");
+      await page.waitForFunction(id => {
+        const frame = document.querySelector(".roll-stage iframe");
+        return frame && document.querySelector(".roll-stage").dataset.front === id
+          && frame.contentWindow.__KEY_HINT_BOUNDS__;
+      }, id);
+      const frame = await (await surface.locator("iframe").elementHandle()).contentFrame();
+      const actual = await frame.evaluate(relativePlate);
+      const { width } = await surface.boundingBox();
+      assert.ok(expected.every((value, i) => Math.abs(value - actual[i]) * width <= 2),
+        id + ": the front legend must match its thumbnail within two CSS pixels");
+    }
+  } finally {
+    await reference.close();
+  }
+}
+
+async function checkTurnLegend(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+  try {
+    await page.goto(url);
+    await page.locator("#film-switch").click();
+    await page.locator('.roll-card[data-work="turn-it-and-turn-it"] > button').evaluate(button => button.click());
+    const surface = page.locator(".roll-stage .art-surface");
+    await page.waitForFunction(() => document.querySelector(".roll-stage iframe")?.contentWindow.__ARTWORK_READY__);
+    const { poster, live, width } = await surface.evaluate(element => {
+      // Only the legend plate is paler than the paper and the three ring inks.
+      function plate(image, pixels) {
+        const canvas = document.createElement("canvas");
+        canvas.width = pixels;
+        canvas.height = pixels;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0, pixels, pixels);
+        const { data } = ctx.getImageData(0, 0, pixels, pixels);
+        let left = pixels, top = pixels, right = -1, bottom = -1;
+        for (let y = 0; y < pixels; y++) {
+          for (let x = 0; x < pixels; x++) {
+            const i = 4 * (y * pixels + x);
+            if (data[i] < 246 || data[i + 1] < 246 || data[i + 2] < 238) continue;
+            left = Math.min(left, x); right = Math.max(right, x);
+            top = Math.min(top, y); bottom = Math.max(bottom, y);
+          }
+        }
+        if (right < left) throw new Error("Missing legend plate");
+        const scale = element.getBoundingClientRect().width / pixels;
+        return [left, top, right - left + 1, bottom - top + 1].map(n => n * scale);
+      }
+      const image = element.querySelector("img");
+      const canvas = element.querySelector("iframe").contentDocument.querySelector("canvas");
+      return { poster: plate(image, image.naturalWidth), live: plate(canvas, canvas.width), width: canvas.width };
+    });
+    assert.ok(width >= 1360, "The front artwork must retain its high-density canvas");
+    for (const [i, dimension] of ["left", "top", "width", "height"].entries()) {
+      assert.ok(Math.abs(poster[i] - live[i]) <= 2,
+        `Turn legend ${dimension}: poster ${poster[i].toFixed(2)}, live ${live[i].toFixed(2)} CSS px`);
+    }
+    await checkCoverLegendSizes(page, url);
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkTouch(browser, url) {
+  const page = await browser.newPage({hasTouch: true, isMobile: true, viewport: {width: 390, height: 664}});
+  try {
+    await page.goto(url, {waitUntil: "domcontentloaded"});
+    await page.waitForFunction(() => document.querySelector("video")?.currentTime > .05);
+    await page.locator("#film-switch").tap();
+    await page.waitForTimeout(4700);
+    const field = page.locator(".roll-stage");
+    assert.equal(await field.getAttribute("data-front"), selection.representatives.all);
+    assert.equal(await field.getAttribute("data-moving"), "false");
+    assert.ok(await page.locator("video").evaluate(v => v.paused));
+    const still = "pulse-button";
+    const card = field.locator('[data-work="' + still + '"]');
+    await field.scrollIntoViewIfNeeded();
+    const point = await exposedPoint(card);
+    assert.ok(point);
+    await page.touchscreen.tap(point.x, point.y);
+    await page.waitForFunction(id => document.querySelector(".roll-stage").dataset.front === id
+      && document.querySelector(".roll-stage").dataset.moving === "false", still);
+    assert.equal(await page.locator("video").count(), 0);
+    const live = page.frameLocator(".roll-stage iframe");
+    const bell = live.locator("canvas");
+    await bell.tap();
+    const sketch = await (await page.locator(".roll-stage iframe").elementHandle()).contentFrame();
+    await sketch.waitForFunction(() => window.__ARTWORK_STATE__?.bellGlow > 0);
+    const toggle = page.locator("#film-switch");
+    assert.equal(await toggle.innerText(), "Paused");
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    assert.equal(await page.locator(".work-roll[data-mouse]").count(), 0);
+    assert.ok(await card.evaluate(el => [el, ...el.querySelectorAll("*")].every(n => getComputedStyle(n).outlineStyle === "none")));
+    await page.waitForTimeout(4700);
+    assert.equal(await field.getAttribute("data-front"), still);
+    await toggle.tap();
+    assert.equal(await toggle.innerText(), "Playing");
+    // Keep tapping the former bell position while the automatic turn passes under it.
+    await field.scrollIntoViewIfNeeded();
+    const box = await bell.boundingBox();
+    for (let i = 0; i < 15; i++) {
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(400);
+    }
+    assert.equal(await field.getAttribute("data-front"), "homo-bulla");
+    assert.equal(await field.getAttribute("data-moving"), "false");
+    await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.05);
+  } finally {
+    await page.close();
+  }
+}
+
+const server = await startStaticServer(SITE_DIRECTORY);
+const browser = await chromium.launch();
+try {
+  for (const width of [1280, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: 800 } });
+    const errors = [];
+    const initialFilms = new Set();
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("request", request => {
+      if (request.url().endsWith(".mp4")) initialFilms.add(request.url());
+      if (new URL(request.url()).origin !== server.baseUrl) errors.push(request.url());
+    });
+    await page.goto(server.baseUrl + "/" + selection.path + "/index.html");
+    await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.05);
+    const coverFilm = await page.locator("video").elementHandle();
+    assert.equal(initialFilms.size, 1);
+    assert.equal(await page.locator("#film-switch").getAttribute("aria-checked"), "true");
+    await checkCover(page, width);
+    await page.frameLocator(".roll-stage iframe").locator("canvas").waitFor();
+    await checkInteractiveWorks(page);
+    const films = await page.evaluate(() => JSON.parse(document.querySelector("#catalogue").textContent)
+      .filter(work => work.clip).map(work => work.clip));
+    for (const file of films) {
+      const response = await page.request.get(new URL(file, page.url()).href);
+      assert.equal(response.status(), 200, file);
+      assert.equal((await response.body()).toString("ascii", 4, 8), "ftyp", file);
+      await response.dispose();
+    }
+    await page.click("#try-star");
+    assert.ok(await page.locator(".work-roll").isVisible());
+    assert.equal(await page.locator("#work-title").textContent(), "Troubling of a Star");
+    assert.equal(await page.locator("#film-switch").innerText(), "Paused");
+    assert.equal(await coverFilm.evaluate(video => video.paused), true);
+    const star = page.frameLocator(".live-star iframe");
+    await star.locator("canvas").waitFor();
+    assert.equal(await page.locator(".pull-cue").count(), 0, "Unexpected drag instruction banner");
+    const guide = star.locator("#pull-guide");
+    await guide.waitFor();
+    assert.equal(await guide.textContent(), "Drag");
+    const arrow = guide.locator("i");
+    const canvas = await star.locator("canvas").boundingBox();
+    const x = canvas.x + canvas.width / 2;
+    const y = canvas.y + canvas.height * 230 / 680;
+    const cursor = await star.locator("canvas").elementHandle();
+    const child = await cursor.ownerFrame();
+    await child.waitForFunction(() => document.querySelector("#pull-guide i")?.getAnimations().length === 1);
+    assert.equal(await arrow.evaluate(e => e.getAnimations()[0].effect.getTiming().duration), 2000);
+    const expectCursor = value => child.waitForFunction(
+      expected => getComputedStyle(document.querySelector("canvas")).cursor === expected, value);
+    const unit = canvas.width / 680;
+    await page.mouse.move(x, y - 47 * unit);
+    await expectCursor("auto");
+    await page.mouse.move(x, y - 45 * unit);
+    await expectCursor("grab");
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + canvas.width * .12, y - canvas.height * .15, { steps: 10 });
+    await guide.waitFor({state: "hidden"});
+    await expectCursor("grabbing");
+    await page.mouse.up();
+    await page.locator("#hero-stage .star-reset").click();
+    await guide.waitFor();
+    const resetFrame = await (await page.locator(".live-star iframe").elementHandle()).contentFrame();
+    await resetFrame.waitForFunction(() => document.querySelector("#pull-guide i")?.getAnimations().length === 1);
+    await page.emulateMedia({reducedMotion: "reduce"});
+    const stillGuide = page.locator(".live-star > #pull-guide");
+    await stillGuide.waitFor();
+    assert.equal(await stillGuide.locator("i").evaluate(e => e.getAnimations().length), 0);
+    await page.emulateMedia({reducedMotion: "no-preference"});
+    await page.click("#gallery-switch");
+    await page.waitForSelector("#gallery-heading");
+    const comparison = await page.evaluate(async () => {
+      const rootUrl = new URL("../index.html", location.href);
+      const root = new DOMParser().parseFromString(await (await fetch(rootUrl)).text(), "text/html");
+      const gallery = [...root.querySelectorAll("li.card")].map(card => [
+        card.querySelector("h2").textContent, card.querySelector(".card__quote-text").textContent,
+        card.querySelector(".card__cite").textContent, new URL(card.querySelector(".card__link").getAttribute("href"), rootUrl).href,
+        new URL(card.querySelector("img").getAttribute("src"), rootUrl).href
+      ]);
+      const page = [...document.querySelectorAll("#sheet-grid article")].map(card => [
+        card.querySelector(".sheet-item-title").textContent, card.querySelector("blockquote").textContent,
+        card.querySelector(".card-source").textContent, card.querySelector("a").href, card.querySelector("img").src
+      ]);
+      return { gallery, page };
+    });
+    assert.equal(comparison.page.length, 70);
+    assert.deepEqual(comparison.page, comparison.gallery);
+    await page.evaluate(plan => {
+      const catalogue = JSON.parse(document.querySelector("#catalogue").textContent);
+      const rowsAgree = container => {
+        const rows = new Map();
+        for (const card of container.querySelectorAll(":scope > [data-work]:not([hidden])")) {
+          const photo = card.querySelector("img").getBoundingClientRect();
+          const title = card.querySelector(".sheet-item-title, .thumb-caption, .grid-title").getBoundingClientRect();
+          const values = [photo.height, title.y];
+          const row = card.style.gridRow;
+          if (rows.has(row) && rows.get(row).some((v,i) => v !== values[i])) throw Error("Unequal row " + row);
+          rows.set(row, values);
+        }
+      };
+      if (catalogue.length !== 70) throw Error("Catalogue size");
+      const buttons = [...document.querySelectorAll("[data-filter]")];
+      for (let index = 0; index < 2 ** buttons.length; index++) {
+        const mask = index ^ (index >> 1);
+        const selected = buttons.filter((_, i) => mask & 1 << i).map(b => b.dataset.filter);
+        for (const b of buttons) {
+          if ((b.getAttribute("aria-pressed") === "true") !== selected.includes(b.dataset.filter)) b.click();
+        }
+        const expected = catalogue.filter(work => selected.every(c => plan.categories[c].includes(work.id))).map(work => work.id);
+        const cards = [...document.querySelectorAll("#sheet-grid > article:not([hidden])")].map(card => card.dataset.work);
+        const rep = document.querySelector("#collection-feature");
+        if (!rep.hidden) cards.push(rep.dataset.id);
+        if (selected.length === 1 && rep.dataset.id !== plan.representatives[selected[0]]) throw Error("Incorrect representative");
+        if (JSON.stringify(cards.sort()) !== JSON.stringify(expected.sort())) throw Error("Incorrect cards for mask " + mask);
+        if (document.querySelector("#filter-count").textContent !== expected.length + " of 70 works") throw Error("Incorrect count");
+        if (document.querySelector("#filter-empty").hidden !== Boolean(expected.length)) throw Error("Incorrect empty message");
+        rowsAgree(document.querySelector("#sheet-grid"));
+      }
+    }, selection);
+    await page.click("#filter-clear");
+    await page.reload();
+    await page.waitForSelector("#gallery-heading");
+    assert.equal(await page.locator("#sheet-grid article:visible").count(), 70);
+    await page.click("#gallery-switch");
+    await page.waitForSelector("#hero-stage");
+    await page.goBack();
+    await page.waitForSelector("#gallery-heading");
+    assert.equal(await page.locator("#gallery-switch").getAttribute("aria-checked"), "true");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(server.baseUrl + "/" + selection.path + "/index.html");
+    await page.waitForFunction(() => document.querySelector("video")?.readyState >= 2);
+    assert.deepEqual(await page.locator("video").evaluate(v => [v.paused, v.currentTime]), [true, 0]);
+    assert.equal(await page.locator("#film-switch").getAttribute("aria-checked"), "false");
+    await page.click("#film-switch");
+    await page.waitForFunction(() => document.querySelector("video").currentTime > 0.05);
+    assert.equal(await page.locator("#film-switch").getAttribute("aria-checked"), "true");
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log(width + " px: playback, drag, history, row alignment and 128 filter combinations passed.");
+  }
+  await checkTurnLegend(browser, server.baseUrl + "/" + selection.path + "/index.html");
+  await checkTouch(browser, server.baseUrl + "/" + selection.path + "/index.html");
+} finally {
+  await browser.close();
+  await server.close();
+}

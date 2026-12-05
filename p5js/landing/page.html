@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generative Art — {{count}} Works &amp; Aphorisms</title>
+<meta name="description" content="Explore generative artworks, their aphorisms and interactive studies.">
+<link rel="canonical" href="{{canonical}}">
+{{build}}
+<link rel="license" href="THIRD_PARTY_LICENSES">
+<link rel="stylesheet" href="exhibition.css">
+<script type="module" src="exhibition.js"></script>
+<link rel="stylesheet" href="./guide.css">
+<link rel="stylesheet" href="roll.css">
+</head>
+<body data-cover-hint-scale="{{hintScale}}">
+<header class="masthead"><div class="collection-entry"><h1>Generative Art</h1><button type="button" id="gallery-switch" role="switch" aria-checked="false" aria-controls="gallery-view" aria-label="Public gallery"><span class="switch-track" aria-hidden="true"></span><span>Public gallery</span><span class="mode-state" aria-hidden="true">Off</span></button><button aria-controls="gallery-view" class="explore-btn" id="explore-btn" type="button">Browse &amp; filter</button></div>
+<div class="masthead-quote-wrap">
+<p class="masthead-quote">{{epigraph}}</p>
+<p class="credit">{{epigraphSource}}</p></div>
+</header>
+<main>
+<section aria-label="Selected Artwork" class="hero-frame" id="hero-stage">
+<div class="hero-media-panel"><div class="hero-work-well"><a id="hero-image-link">
+<img alt="{{title}}" class="hero-work-img" id="hero-img" src="{{image}}"/>
+</a></div></div>
+<div class="work-details"><h2 id="work-title"></h2><p class="hero-quote" id="hero-quote">{{quote}}</p><p class="credit" id="attribution"></p><div class="film-controls" id="film-controls" hidden><button type="button" role="switch" aria-checked="false" aria-label="Playback" class="film-switch" id="film-switch"><span class="switch-track" aria-hidden="true"></span><span class="film-state" id="film-state">Paused</span></button><span class="time-ring" aria-hidden="true"></span><span class="film-time" id="film-time">0:00</span><span class="film-ready" id="film-ready" role="status"></span></div>
+<div class="work-actions"><span class="star-actions"><button class="star-reset" type="button" aria-label="Reset Troubling of a Star">Try again</button><button type="button" id="try-star">Try Troubling of a Star</button></span><a id="live-link">Open artwork ↗</a><button id="copy-link" type="button">Copy link</button></div></div>
+</section>
+<section aria-labelledby="gallery-heading" id="gallery-view" hidden>
+<div class="sheet-header">
+<h2 id="gallery-heading" tabindex="-1">Gallery</h2>
+<button type="button" id="overall-work"></button>
+</div>
+<div class="filter-tools">
+<div class="filter-options" role="group" aria-label="Filter works by category" aria-describedby="filter-help">
+{{filters}}
+</div>
+<p id="filter-help">Show works that match every selected category.</p>
+<div class="filter-summary"><span id="filter-count" role="status" aria-atomic="true">{{count}} of {{count}} works</span><button type="button" id="filter-clear">Clear filters</button></div></div>
+<div class="collection-results" id="collection-results">
+<section id="collection-feature" aria-labelledby="feature-title" hidden>
+<div class="feature-media-panel"><div id="feature-media"></div></div>
+<div class="feature-copy"><p id="feature-label"></p><h2 id="feature-title"></h2>
+<blockquote id="feature-quote"></blockquote><p class="credit" id="feature-source"></p>
+<div class="film-controls" id="category-film-controls" hidden><button type="button" role="switch" aria-checked="false" aria-label="Playback" class="film-switch" id="category-film-switch"><span class="switch-track" aria-hidden="true"></span><span class="film-state" id="category-film-state">Paused</span></button><span class="time-ring" aria-hidden="true"></span><span class="film-time" id="category-film-time">0:00</span><span class="film-ready" id="category-film-ready" role="status"></span></div><button class="star-reset" type="button" aria-label="Reset Troubling of a Star">Try again</button><button type="button" id="feature-open">View work</button></div></section>
+<div class="sheet-grid" id="sheet-grid"></div>
+<p id="filter-empty" hidden>No works match these filters. Clear a category to see more works.</p></div>
+</section>
+</main>
+<footer><a href="../">Visit the live gallery ↗</a></footer>
+<script type="application/json" id="catalogue">{{catalogue}}</script>
+<script type="application/json" id="curation">{{curation}}</script>
+</body></html>
