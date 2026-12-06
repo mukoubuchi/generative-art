@@ -191,7 +191,7 @@ async function checkCoverLegendSizes(page, url) {
     return [box.left, box.top, box.width, box.height].map(value => value / box.canvas.width);
   }
   try {
-    for (const id of ["if-it-is-hidden", "pulse-button", "troubling-of-a-star"]) {
+    for (const id of ["turn-it-and-turn-it", "if-it-is-hidden", "pulse-button", "troubling-of-a-star"]) {
       const source = new URL("../p5js/artworks/" + id + "/index.html", url);
       source.search = new URLSearchParams({capture: "1", hint: "1", hintScale: THUMBNAIL_HINT_SCALE});
       await reference.goto(source.href);
@@ -206,6 +206,14 @@ async function checkCoverLegendSizes(page, url) {
           && frame.contentWindow.__KEY_HINT_BOUNDS__;
       }, id);
       const frame = await (await surface.locator("iframe").elementHandle()).contentFrame();
+      if (id === "turn-it-and-turn-it") {
+        // The dense canvas must measure the legend at the thumbnail's font size.
+        const layout = () => {
+          const { canvas, size, width, face } = window.__KEY_HINT_BOUNDS__;
+          return { canvas, size, width, face };
+        };
+        assert.deepEqual(await frame.evaluate(layout), await reference.evaluate(layout));
+      }
       const actual = await frame.evaluate(relativePlate);
       const { width } = await surface.boundingBox();
       assert.ok(expected.every((value, i) => Math.abs(value - actual[i]) * width <= 2),
