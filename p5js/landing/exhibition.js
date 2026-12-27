@@ -46,6 +46,8 @@ function addChoice(container, work, buttonClass, wellClass, titleClass) {
   const well = document.createElement('span');
   well.className = wellClass;
   const thumbnail = new Image();
+  // Leave the cover's first download free of the hidden collection grid.
+  thumbnail.loading = "lazy";
   well.style.aspectRatio = work.width + " / " + work.height;
   thumbnail.width = work.width;
   thumbnail.height = work.height;

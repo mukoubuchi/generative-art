@@ -1,4 +1,4 @@
-import { isPlaying, playbackChanges } from "./player.js";
+import { discardNext, isPlaying, playbackChanges, prepareNext, prepareTurn } from "./player.js";
 
 const tilt = (48 * Math.PI) / 180;
 const dwell = 4500,
@@ -71,6 +71,26 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     remaining = dwell,
     timerStart = null,
     width = 0;
+  function prepareFollowingWork(event) {
+    if (animation || blocked()) return;
+    const film = event.target instanceof HTMLVideoElement;
+    if (film) {
+      // Reserve a full dwell for the film in front before sharing its connection.
+      const video = event.target;
+      if (video.paused || !video.currentTime) return;
+      const ranges = video.buffered;
+      const until = Math.min(video.duration, video.currentTime + dwell / 1000);
+      let buffered = false;
+      for (let i = 0; i < ranges.length; i++) {
+        if (ranges.start(i) <= video.currentTime && ranges.end(i) >= until) buffered = true;
+      }
+      if (!buffered) return;
+    }
+    const next = mod(selected + 1);
+    prepareNext(works[next], cards[next].item, !film);
+  }
+  for (const type of ["progress", "timeupdate"]) pane.addEventListener(type, prepareFollowingWork, true);
+  pane.addEventListener("sketch-playing", prepareFollowingWork);
   function restoreSlot() {
     if (guestSlot < 0) return;
     cards[guestSlot].photo.src = works[guestSlot].src;
@@ -246,6 +266,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
       return;
     }
     stopFilm();
+    prepareTurn(works[target]);
     animation = {
       from: phase,
       to: phase + dist,
@@ -379,6 +400,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
   window.addEventListener("resize", fitViewport);
   document.fonts.ready.then(fitViewport);
   reduced.addEventListener("change", () => {
+    if (reduced.matches) discardNext();
     if (reduced.matches && animation) {
       const i = mod(Math.round(phase));
       restoreSlot();
@@ -391,6 +413,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     schedule();
   });
   function leave() {
+    discardNext();
     active = false;
     lastArtworkTouch = null;
     pointerTarget = null;

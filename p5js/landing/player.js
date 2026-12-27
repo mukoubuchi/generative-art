@@ -15,6 +15,87 @@ function setPlaying(value) {
 }
 reduced.addEventListener("change", () => setPlaying(!reduced.matches));
 
+const sketches = new Set(["pulse-button", "turn-it-and-turn-it", "if-it-is-hidden"]);
+let pending;
+
+function sketchFrame(work, onCover, isStar) {
+  const frame = document.createElement("iframe");
+  frame.title = work.title;
+  const url = new URL("./star.html", import.meta.url);
+  if (onCover) url.searchParams.set("hintScale", document.body.dataset.coverHintScale);
+  if (!isStar) url.searchParams.set("work", work.id);
+  if (work.id === "turn-it-and-turn-it") {
+    url.searchParams.set("capture", "1");
+    url.searchParams.set("hint", "1");
+    url.searchParams.set("renderScale", String(Math.min(2, Math.ceil(devicePixelRatio))));
+  }
+  frame.src = url.href;
+  frame.style.opacity = "0";
+  return frame;
+}
+
+function filmElement(work) {
+  const video = document.createElement("video");
+  video.muted = video.defaultMuted = true;
+  video.playsInline = true;
+  video.loop = true;
+  video.preload = "auto";
+  video.poster = work.src;
+  video.setAttribute("aria-label", work.title);
+  return video;
+}
+
+function releaseFilm(video) {
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+}
+
+// Keep one native media element. A film can play from its buffered prefix.
+// The frame stays on its own card: reparenting an iframe reloads its document.
+export function discardNext() {
+  if (pending?.video) releaseFilm(pending.video);
+  pending?.surface?.remove();
+  pending = null;
+}
+
+export function prepareNext(work, card, deferDrawing) {
+  if (pending?.id === work.id) return;
+  discardNext();
+  if (sketches.has(work.id)) {
+    const frame = sketchFrame(work, true, false);
+    const surface = document.createElement("div");
+    surface.className = "art-surface";
+    surface.hidden = true;
+    if (deferDrawing) frame.dataset.waiting = "";
+    surface.append(frame);
+    pending = { id: work.id, surface, frame };
+    card.append(surface);
+  } else if (work.clip) {
+    const video = filmElement(work);
+    pending = { id: work.id, video };
+    video.src = work.clip;
+  }
+}
+
+export function prepareTurn(work) {
+  // Never let a late canvas setup interrupt the moving ring.
+  if (pending?.id !== work.id || (pending.frame && !pending.frame.hasAttribute("data-fetched") &&
+      !pending.frame.contentDocument?.defaultView?.__ARTWORK_READY__)) discardNext();
+}
+
+function takeNext(work) {
+  if (!pending || !work.id) return;
+  if (pending.id !== work.id || pending.video?.error ||
+      (pending.video && pending.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)) {
+    discardNext();
+    return;
+  }
+  const ready = pending;
+  pending = null;
+  return ready;
+}
+
 export function clearPlayer() {
   stopCurrent?.();
   stopCurrent = undefined;
@@ -23,7 +104,8 @@ export function clearPlayer() {
 export function mountPlayer(work, host, panel, isStar, onCover = false) {
   clearPlayer();
   panel.hidden = true;
-  const live = isStar || (onCover && ["pulse-button", "turn-it-and-turn-it", "if-it-is-hidden"].includes(work.id));
+  const live = isStar || (onCover && sketches.has(work.id));
+  const prepared = onCover && takeNext(work);
   if (isStar && !onCover) stopCurrent = mountSketch(work, host, true);
   else if (work.clip || onCover) {
     const events = new AbortController();
@@ -43,7 +125,7 @@ export function mountPlayer(work, host, panel, isStar, onCover = false) {
     updateSwitch();
     panel.hidden = false;
     panel.toggleAttribute("data-no-film", !live && !work.clip);
-    const stopMedia = live ? mountSketch(work, host, isStar, panel) : work.clip && mountFilm(work, host, panel, onCover, (video, loaded) => {
+    const stopMedia = live ? mountSketch(work, host, isStar, panel, prepared) : work.clip && mountFilm(work, host, panel, onCover, prepared, (video, loaded) => {
       if (onCover) return;
       toggle.disabled = !loaded || Boolean(video.error);
       showState(!video.paused);
@@ -56,7 +138,7 @@ export function mountPlayer(work, host, panel, isStar, onCover = false) {
   }
 }
 
-function mountSketch(work, host, isStar, panel) {
+function mountSketch(work, host, isStar, panel, prepared) {
   const onCover = Boolean(panel);
   const buttonWork = onCover && (work.id === "pulse-button" || work.id === "turn-it-and-turn-it");
   let used = onCover ? false : starPulled;
@@ -64,13 +146,14 @@ function mountSketch(work, host, isStar, panel) {
     used = value;
     if (!onCover) starPulled = value;
   }
-  const surface = document.createElement("div");
+  const surface = prepared?.surface ?? document.createElement("div");
+  surface.hidden = false;
   surface.className = isStar ? "art-surface live-star" : "art-surface";
   const poster = new Image();
   poster.src = work.src;
   poster.alt = work.title;
-  surface.append(poster);
-  host.append(surface);
+  surface.prepend(poster);
+  if (!prepared) host.append(surface);
   const events = new AbortController();
   const options = { signal: events.signal };
   let frame;
@@ -86,6 +169,7 @@ function mountSketch(work, host, isStar, panel) {
   let loaded = false;
   let elapsed = 0;
   let started = null;
+  let notified = false;
 
   // A press holds the carousel. Only If It Is Hidden also stops its own time.
   function syncClock() {
@@ -173,6 +257,7 @@ function mountSketch(work, host, isStar, panel) {
   function unload() {
     releaseAll();
     loaded = false;
+    notified = false;
     elapsed = 0;
     started = null;
     pendingPress = false;
@@ -202,19 +287,14 @@ function mountSketch(work, host, isStar, panel) {
       return;
     }
     if (!running) return;
-    frame = document.createElement("iframe");
-    frame.title = work.title;
-    const url = new URL("./star.html", import.meta.url);
-    if (onCover) url.searchParams.set("hintScale", document.body.dataset.coverHintScale);
-    if (!isStar) url.searchParams.set("work", work.id);
-    if (work.id === "turn-it-and-turn-it") {
-      url.searchParams.set("capture", "1");
-      url.searchParams.set("hint", "1");
-      url.searchParams.set("renderScale", String(Math.min(2, Math.ceil(devicePixelRatio))));
+    frame = prepared?.frame ?? sketchFrame(work, onCover, isStar);
+    if (!prepared) surface.append(frame);
+    else if (frame.hasAttribute("data-fetched")) {
+      // Let the ring paint its final position before starting the next drawing.
+      const arrived = frame;
+      requestAnimationFrame(() => arrived.dispatchEvent(new Event("draw-at-front")));
     }
-    frame.src = url.href;
-    frame.style.opacity = "0";
-    surface.append(frame);
+    prepared = null;
     function read() {
       const child = frame.contentWindow;
       const state = child?.__ARTWORK_STATE__;
@@ -242,7 +322,13 @@ function mountSketch(work, host, isStar, panel) {
             art.append(guide);
           }
         }
-        if (started !== null) syncClock();
+        if (started !== null) {
+          syncClock();
+          if (!notified && elapsed > 0 && state.frameIndex > 0) {
+            notified = true;
+            surface.dispatchEvent(new Event("sketch-playing", { bubbles: true }));
+          }
+        }
         if (isStar && !used) {
           const bob = child.readGuideBob();
           guide.style.left = (bob.x / state.logicalSize.width * 100) + "%";
@@ -332,14 +418,8 @@ function playbackProgress(panel) {
   };
 }
 
-function mountFilm(work, host, panel, onCover, syncSwitch) {
-  const video = document.createElement("video");
-  video.muted = video.defaultMuted = true;
-  video.playsInline = true;
-  video.loop = true;
-  video.preload = "auto";
-  video.poster = work.src;
-  video.setAttribute("aria-label", work.title);
+function mountFilm(work, host, panel, onCover, prepared, syncSwitch) {
+  const video = prepared?.video ?? filmElement(work);
   const events = new AbortController();
   const options = { signal: events.signal };
   const progress = playbackProgress(panel);
@@ -372,15 +452,13 @@ function mountFilm(work, host, panel, onCover, syncSwitch) {
   document.addEventListener("visibilitychange", playIfVisible, options);
   host.append(video);
   observer.observe(video);
-  video.src = work.clip;
+  if (!prepared) video.src = work.clip;
   sync();
   return () => {
     events.abort();
     observer.disconnect();
     cancelAnimationFrame(animation);
-    video.pause();
-    video.removeAttribute("src");
-    video.load();
+    releaseFilm(video);
     video.remove();
   };
 }

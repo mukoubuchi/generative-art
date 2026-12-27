@@ -25,10 +25,14 @@ p5.registerAddon((_p5, _prototype, lifecycle) => {
       const score = installScore(instance);
       window.pressSketchButton = score.press;
       setAutomatic = score.setAutomatic;
+    }
+    const waiting = window.frameElement?.parentElement?.hidden;
+    if (installScore || waiting) {
       // A frame already queued by the drawing loop can arrive after noLoop().
       const draw = instance.draw.bind(instance);
       instance.draw = () => { if (suspendedAt === null) draw(); };
     }
+    if (waiting) window.setSketchVisible(false, false);
   };
 });
 window.setSketchVisible = (visible, automatic) => {
@@ -49,4 +53,20 @@ window.setSketchVisible = (visible, automatic) => {
   }
 };
 document.body.style.touchAction = "none";
-await import("../p5js/artworks/" + work + "/sketch.js");
+const source = "../p5js/artworks/" + work + "/sketch.js";
+const frame = window.frameElement;
+if (frame?.hasAttribute("data-waiting")) {
+  // Two sketches share the main thread. Leave setup until the first has gone.
+  const link = document.createElement("link");
+  link.rel = "modulepreload";
+  link.href = source;
+  link.onload = () => { frame.dataset.fetched = ""; };
+  document.head.append(link);
+  await new Promise(resolve => frame.addEventListener("draw-at-front", resolve, { once: true }));
+}
+try {
+  await import(source);
+} catch (error) {
+  // A failed speculative fetch gets a fresh document at the front.
+  if (!(error instanceof TypeError && frame?.parentElement?.hidden)) throw error;
+}

@@ -339,6 +339,80 @@ async function checkTurnLegend(browser, url) {
   }
 }
 
+async function checkPreload(browser, url) {
+  const page = await browser.newPage();
+  try {
+    // The next film buffers off the page. Keep a reference to check its clock
+    // and confirm the same element reaches the front.
+    await page.addInitScript(() => {
+      if (window !== top) return;
+      const create = document.createElement.bind(document);
+      window.films = [];
+      document.createElement = (...args) => {
+        const element = create(...args);
+        if (element instanceof HTMLVideoElement) {
+          // Simulate a short playable prefix and a gap before the rest of the film.
+          if (!window.films.length) Object.defineProperty(element, "buffered", {
+            configurable: true,
+            get: () => ({
+              length: 2,
+              start: i => i ? element.currentTime + 2 : 0,
+              end: i => i ? element.duration : element.currentTime + 1,
+            }),
+          });
+          window.films.push(element);
+        }
+        return element;
+      };
+    });
+    await page.goto(url);
+    const next = page.getByRole("button", { name: "Next artwork" });
+    await next.hover();
+    await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0);
+    const waiting = page.locator(".roll-stage .art-surface[hidden] iframe");
+    await page.evaluate(() => window.films[0].dispatchEvent(new Event("progress")));
+    assert.equal(await waiting.count(), 0, "Do not compete with a film running low on data");
+    await page.evaluate(() => {
+      delete window.films[0].buffered;
+      window.films[0].dispatchEvent(new Event("progress"));
+    });
+    const frame = await waiting.elementHandle();
+    await page.waitForFunction(el => el.contentWindow.performance.getEntriesByType("resource")
+      .some(entry => entry.name.endsWith("/if-it-is-hidden/sketch.js")), frame);
+    await page.waitForFunction(el => el.contentWindow.__ARTWORK_READY__ &&
+      el.contentDocument.querySelector("canvas"), frame);
+    assert.equal(await page.locator(".roll-stage").getAttribute("data-front"), selection.representatives.all);
+    assert.equal(await page.locator(".roll-stage").getAttribute("data-moving"), "false");
+    await frame.evaluate(el => {
+      window.earlyFrames = [];
+      function sample() {
+        if (!el.parentElement?.hidden) return;
+        const state = el.contentWindow.__ARTWORK_STATE__;
+        if (state) window.earlyFrames.push(state.frameIndex);
+        requestAnimationFrame(sample);
+      }
+      sample();
+    });
+    await next.click();
+    await page.waitForFunction(() => document.querySelector(".roll-stage iframe")?.contentWindow
+      .__ARTWORK_STATE__?.frameIndex > 0);
+    assert.ok(await frame.evaluate(el => el.isConnected && el.contentWindow.__ARTWORK_STATE__.frameIndex > 0));
+    assert.deepEqual(await page.evaluate(() => [...new Set(window.earlyFrames)]), [0]);
+
+    await page.getByRole("button", { name: "Previous artwork" }).hover();
+    await page.waitForFunction(() => window.films[1]?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+    assert.deepEqual(await page.evaluate(() => {
+      const film = window.films[1];
+      return [window.films.length, film.isConnected, film.paused, film.currentTime];
+    }), [2, false, true, 0]);
+    await next.click();
+    await page.waitForFunction(() => document.querySelector(".roll-stage video")?.currentTime > 0);
+    assert.ok(await page.evaluate(() => window.films[1] === document.querySelector(".roll-stage video")));
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkPlaybackResume(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   try {
@@ -429,6 +503,7 @@ async function checkTouch(browser, url) {
 const server = await startStaticServer(SITE_DIRECTORY);
 const browser = await chromium.launch();
 try {
+  await checkPreload(browser, server.baseUrl + "/" + selection.path + "/index.html");
   await checkCoverTimes(browser, server.baseUrl + "/" + selection.path + "/index.html");
   await checkPlaybackResume(browser, server.baseUrl + "/" + selection.path + "/index.html");
   for (const width of [1280, 390]) {
