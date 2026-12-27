@@ -314,7 +314,10 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
   }
   pane.addEventListener("focusin", () => holdFocus(keyboardInput && [...buttons].includes(document.activeElement)));
   pane.addEventListener("focusout", (e) => holdFocus(keyboardInput && [...buttons].includes(e.relatedTarget)));
-  playbackChanges.addEventListener("change", schedule);
+  playbackChanges.addEventListener("change", () => {
+    if (isPlaying()) remaining = dwell;
+    schedule();
+  });
   document.addEventListener("visibilitychange", schedule);
   document.addEventListener("freeze", () => {
     frozen = true;

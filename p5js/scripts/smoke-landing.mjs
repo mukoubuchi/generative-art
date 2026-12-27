@@ -269,6 +269,39 @@ async function checkTurnLegend(browser, url) {
   }
 }
 
+async function checkPlaybackResume(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  try {
+    await page.goto(url);
+    await page.waitForFunction(() => document.querySelector("video")?.currentTime >= 2);
+    const toggle = page.locator("#film-switch");
+    await toggle.click();
+    const film = page.locator(".roll-stage video");
+    const pausedAt = await film.evaluate(video => video.currentTime);
+    await page.waitForTimeout(4700);
+    assert.equal(await film.evaluate(video => video.currentTime), pausedAt);
+    assert.equal(await page.locator(".roll-stage").getAttribute("data-front"), selection.representatives.all);
+
+    // Measure the start of the turn in the page, excluding input and polling latency.
+    const delay = await toggle.evaluate(button => new Promise((resolve, reject) => {
+      const ring = document.querySelector(".roll-stage");
+      const timeout = setTimeout(() => reject(new Error("No turn after resuming playback")), 6000);
+      const observer = new MutationObserver(() => {
+        if (ring.dataset.moving !== "true") return;
+        clearTimeout(timeout);
+        observer.disconnect();
+        resolve(performance.now() - start);
+      });
+      observer.observe(ring, { attributes: true, attributeFilter: ["data-moving"] });
+      const start = performance.now();
+      button.click();
+    }));
+    assert.ok(delay >= 4400, "Turn after resuming playback took " + delay + " ms");
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkTouch(browser, url) {
   const page = await browser.newPage({hasTouch: true, isMobile: true, viewport: {width: 390, height: 664}});
   try {
@@ -321,6 +354,7 @@ async function checkTouch(browser, url) {
 const server = await startStaticServer(SITE_DIRECTORY);
 const browser = await chromium.launch();
 try {
+  await checkPlaybackResume(browser, server.baseUrl + "/" + selection.path + "/index.html");
   for (const width of [1280, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 800 } });
     const errors = [];
