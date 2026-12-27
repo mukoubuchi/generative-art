@@ -53,7 +53,9 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     selected = 0,
     phase = 0,
     animation = null,
+    pointerTarget = null,
     hover = false,
+    usedFocus = null,
     focus = false,
     held = false,
     inView = true;
@@ -253,23 +255,28 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     field.dataset.moving = "true";
     schedule();
   }
-  const previous = () => turn(Math.round(animation?.to ?? phase) - 1);
-  const next = () => turn(Math.round(animation?.to ?? phase) + 1);
-  const buttons = pane.querySelectorAll(".roll-step");
-  buttons[0].onclick = previous;
-  buttons[1].onclick = next;
+  const buttons = [...pane.querySelectorAll(".roll-step")];
+  function stepBy(direction) {
+    // A used arrow holds again only after a new pointer entry or focus.
+    usedFocus = buttons.includes(document.activeElement) ? document.activeElement : null;
+    focus = false;
+    if (pointerTarget === buttons[direction < 0 ? 0 : 1] || pointerTarget === usedFocus) hover = false;
+    turn(Math.round(animation?.to ?? phase) + direction);
+  }
+  buttons[0].onclick = () => stepBy(-1);
+  buttons[1].onclick = () => stepBy(1);
   pane.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     if (field.contains(document.activeElement))
       buttons[event.key === "ArrowLeft" ? 0 : 1].focus({ preventScroll: true });
-    (event.key === "ArrowLeft" ? previous : next)();
+    stepBy(event.key === "ArrowLeft" ? -1 : 1);
   });
   // Events inside an artwork frame do not bubble into the cover.
   pane.addEventListener("artwork-pointer", event => {
     inputMode(false);
     if (event.detail.x !== undefined) lastArtworkTouch = event.detail;
-    pointerType(event.detail);
+    pointerType(event.target, event.detail.pointerType);
   });
   pane.addEventListener("artwork-hold", event => {
     held = event.detail;
@@ -286,30 +293,27 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
       if (touches.delete(event.pointerId)) schedule();
     }, true);
   }
-  function pointerType(e) {
-    touchInput = e.pointerType === "touch";
+  function pointerType(target, type) {
+    touchInput = type === "touch";
     pane.toggleAttribute("data-mouse", !touchInput);
-    setHover(!touchInput);
+    setTarget(touchInput ? null : target.closest(".roll-card, .roll-step"));
   }
-  function setHover(value) {
-    if (hover === value) return;
-    hover = value;
+  function setTarget(target) {
+    if (pointerTarget === target) return;
+    pointerTarget = target;
+    hover = target !== null;
     if (!animation) schedule();
   }
-  pane.addEventListener("pointerenter", pointerType);
-  pane.addEventListener("pointerdown", pointerType);
-  pane.addEventListener("pointermove", (e) => {
-    if (e.pointerType !== "touch" && !hover) {
-      pointerType(e);
-    }
-  });
+  for (const type of ["pointerover", "pointerdown", "pointermove"]) {
+    pane.addEventListener(type, event => pointerType(event.target, event.pointerType));
+  }
   pane.addEventListener("pointerleave", () => {
     pane.removeAttribute("data-mouse");
-    setHover(false);
+    setTarget(null);
   });
   function inputMode(keyboard) {
     keyboardInput = keyboard;
-    holdFocus(keyboard && [...buttons].includes(document.activeElement));
+    holdFocus(document.activeElement);
   }
   document.addEventListener(
     "keydown",
@@ -326,14 +330,18 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     },
     true,
   );
-  function holdFocus(held) {
+  function holdFocus(target) {
+    const held = keyboardInput && buttons.includes(target) && target !== usedFocus;
     if (focus !== held) {
       focus = held;
       schedule();
     }
   }
-  pane.addEventListener("focusin", () => holdFocus(keyboardInput && [...buttons].includes(document.activeElement)));
-  pane.addEventListener("focusout", (e) => holdFocus(keyboardInput && [...buttons].includes(e.relatedTarget)));
+  pane.addEventListener("focusin", event => holdFocus(event.target));
+  pane.addEventListener("focusout", event => {
+    usedFocus = null;
+    holdFocus(event.relatedTarget);
+  });
   playbackChanges.addEventListener("change", () => {
     if (isPlaying()) remaining = dwell;
     schedule();
@@ -385,7 +393,9 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
   function leave() {
     active = false;
     lastArtworkTouch = null;
+    pointerTarget = null;
     hover = false;
+    usedFocus = null;
     focus = false;
     held = false;
     touches.clear();

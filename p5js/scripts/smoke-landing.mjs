@@ -54,7 +54,7 @@ async function checkCover(page, width) {
     return ring.dataset.front === id && ring.dataset.moving === "false";
   }, id);
 
-  // Enter partway through an automatic turn. Only the following dwell may pause.
+  // The blank corner of the stage is outside the artwork.
   await page.waitForFunction(() => document.querySelector(".roll-stage").dataset.moving === "true");
   const box = await field.boundingBox();
   await page.mouse.move(box.x + 2, box.y + 2);
@@ -81,15 +81,40 @@ async function checkCover(page, width) {
   await settled(expected.at(-1));
   await page.keyboard.press("Tab");
   assert.ok(await next.evaluate(el => el === document.activeElement));
+  await page.waitForTimeout(4700);
+  assert.equal(await front(), expected.at(-1));
+  assert.equal(await field.getAttribute("data-moving"), "false");
   await page.keyboard.press("ArrowRight");
   await settled(expected[0]);
   assert.ok(await next.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle !== "none"));
-  await page.waitForTimeout(4700);
-  assert.equal(await front(), expected[0]);
-  assert.equal(await field.getAttribute("data-moving"), "false");
+  await settled(expected[1]);
+  assert.ok(await next.evaluate(el => el === document.activeElement));
   await page.keyboard.press("Tab");
 
+  // Measure from the end of the manual turn, with the pointer still on the arrow.
+  await previous.hover();
+  const timing = await field.evaluateHandle(ring => {
+    const times = {};
+    const observer = new MutationObserver(() => {
+      if (ring.dataset.moving === "false") times.start = performance.now();
+      else if (times.start !== undefined) {
+        times.delay = performance.now() - times.start;
+        observer.disconnect();
+      }
+    });
+    observer.observe(ring, {attributes: true, attributeFilter: ["data-moving"]});
+    return times;
+  });
+  await previous.click();
+  await settled(expected[0]);
+  await previous.hover({ position: { x: 15, y: 18 } });
+  await page.waitForFunction(times => times.delay !== undefined, timing, { timeout: 6000 });
+  const delay = await timing.evaluate(times => times.delay);
+  await timing.dispose();
+  assert.ok(delay >= 4400, "Turn after using the arrow took " + delay + " ms");
   await settled(expected[1]);
+  assert.ok(await previous.evaluate(el => el.matches(":hover")));
+  await page.mouse.move(1, 1);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   const viewport = page.viewportSize();
