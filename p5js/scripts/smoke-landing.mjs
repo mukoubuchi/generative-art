@@ -413,6 +413,62 @@ async function checkPreload(browser, url) {
   }
 }
 
+async function checkFirstTurn(browser, url, mode) {
+  const page = await browser.newPage();
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  try {
+    if (mode === "denied") {
+      await page.addInitScript(() => {
+        HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+      });
+    } else {
+      await page.route("**/KanizsaSquare.mp4", async route => {
+        if (mode === "failed") return route.abort();
+        await held;
+        await route.continue();
+      });
+    }
+    await page.addInitScript(() => {
+      if (window !== top) return;
+      const timing = window.opening = {};
+      function sample() {
+        const ring = document.querySelector(".roll-stage");
+        if (ring?.dataset.front) {
+          timing.arrival ??= performance.now();
+          if (ring.dataset.moving === "true") {
+            timing.turn = performance.now();
+            return;
+          }
+          if (ring.querySelector("video")?.currentTime > 0) timing.started ??= performance.now();
+        }
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    const timing = await page.evaluateHandle(() => window.opening);
+    if (mode === "delayed") {
+      // Hold the opening film past the old deadline, then let it play normally.
+      await page.waitForTimeout(4900);
+      assert.equal(await timing.evaluate(t => t.turn), undefined, "Turned before playback began");
+      release();
+    }
+    await page.waitForFunction(t => t.turn !== undefined, timing,
+      { timeout: mode === "stalled" ? 24000 : 9000 });
+    const { arrival, started, turn } = await timing.jsonValue();
+    if (mode === "delayed") {
+      assert.ok(turn - started >= 4400, "Time after first motion: " + (turn - started) + " ms");
+    } else {
+      assert.equal(started, undefined);
+      assert.ok(turn - arrival >= (mode === "stalled" ? 14900 : 4400), mode + ": " + (turn - arrival) + " ms");
+    }
+  } finally {
+    release();
+    await page.close();
+  }
+}
+
 async function checkPlaybackResume(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   try {
@@ -503,6 +559,8 @@ async function checkTouch(browser, url) {
 const server = await startStaticServer(SITE_DIRECTORY);
 const browser = await chromium.launch();
 try {
+  const url = server.baseUrl + "/" + selection.path + "/index.html";
+  await Promise.all(["delayed", "failed", "denied", "stalled"].map(mode => checkFirstTurn(browser, url, mode)));
   await checkPreload(browser, server.baseUrl + "/" + selection.path + "/index.html");
   await checkCoverTimes(browser, server.baseUrl + "/" + selection.path + "/index.html");
   await checkPlaybackResume(browser, server.baseUrl + "/" + selection.path + "/index.html");

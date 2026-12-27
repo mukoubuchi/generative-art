@@ -2,6 +2,7 @@ import { discardNext, isPlaying, playbackChanges, prepareNext, prepareTurn } fro
 
 const tilt = (48 * Math.PI) / 180;
 const dwell = 4500,
+  loadLimit = 15000,
   travel = 840;
 export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, choose, stopFilm }) {
   const eye = 2;
@@ -68,7 +69,8 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
   let timer = 0,
     raf = 0,
     lastTime = null,
-    remaining = dwell,
+    waiting = true,
+    elapsed = 0,
     timerStart = null,
     width = 0;
   function prepareFollowingWork(event) {
@@ -91,6 +93,18 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
   }
   for (const type of ["progress", "timeupdate"]) pane.addEventListener(type, prepareFollowingWork, true);
   pane.addEventListener("sketch-playing", prepareFollowingWork);
+  // Count from the first moving frame only. A failed work keeps the time
+  // already spent at the front, so it still leaves on the ordinary schedule.
+  function beginDwell(event) {
+    if (!waiting || animation || !active) return;
+    stopClock();
+    waiting = false;
+    if (event.type !== "artwork-failed") elapsed = 0;
+    schedule();
+  }
+  for (const type of ["film-playing", "sketch-playing", "artwork-failed"]) {
+    pane.addEventListener(type, beginDwell);
+  }
   function restoreSlot() {
     if (guestSlot < 0) return;
     cards[guestSlot].photo.src = works[guestSlot].src;
@@ -100,7 +114,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     return count < 2 || !active || !inView || frozen || document.hidden || reduced.matches || !isPlaying();
   }
   function stopClock() {
-    if (timerStart !== null) remaining = Math.max(0, remaining - (performance.now() - timerStart));
+    if (timerStart !== null) elapsed += performance.now() - timerStart;
     timerStart = null;
     clearTimeout(timer);
     timer = 0;
@@ -112,7 +126,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     stopClock();
     // Interactions restart the full dwell. Hidden pages keep the time left.
     const interacting = hover || focus || held || touches.size > 0;
-    if (interacting) remaining = dwell;
+    if (interacting) elapsed = 0;
     if (!active || frozen || document.hidden || !inView) return;
     if (animation) {
       raf = requestAnimationFrame(tick);
@@ -121,7 +135,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
       timer = setTimeout(() => {
         timerStart = null;
         if (!blocked()) turn(selected + 1);
-      }, remaining);
+      }, Math.max(0, (waiting ? loadLimit : dwell) - elapsed));
     }
   }
   function draw() {
@@ -242,8 +256,6 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     selected = mod(Math.round(phase));
     draw();
     choose(works[selected]);
-    remaining = dwell;
-    schedule();
   }
   function turn(index) {
     if (!active || (animation && mod(index) === mod(animation.to))) return;
@@ -254,7 +266,6 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
       schedule();
       return;
     }
-    remaining = dwell;
     if (reduced.matches) {
       restoreSlot();
       animation = null;
@@ -364,7 +375,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     holdFocus(event.relatedTarget);
   });
   playbackChanges.addEventListener("change", () => {
-    if (isPlaying()) remaining = dwell;
+    if (isPlaying()) elapsed = 0;
     schedule();
   });
   document.addEventListener("visibilitychange", schedule);
@@ -426,7 +437,6 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     well.querySelector("a").removeAttribute("tabindex");
     animation = null;
     stopClock();
-    remaining = dwell;
     field.dataset.moving = "false";
     pane.hidden = true;
     stage.classList.remove("rolling-cover");
@@ -459,12 +469,12 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
         animation = null;
         field.dataset.moving = "false";
         phase = selected;
-        stopClock();
-        remaining = dwell;
         draw();
-        schedule();
       }
       if (!animation) {
+        stopClock();
+        waiting = true;
+        elapsed = 0;
         if (!visiting) restoreSlot();
         selected = index;
         phase = index;
@@ -481,11 +491,10 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
       }
       if (entering) {
         field.dataset.moving = "false";
-        remaining = dwell;
         arrange();
         reserveText();
-        schedule();
       }
+      if (!animation) schedule();
     },
   };
 }

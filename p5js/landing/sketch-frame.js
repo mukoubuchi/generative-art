@@ -12,12 +12,6 @@ let wasLooping = false;
 performance.now = () => (suspendedAt ?? now()) - hiddenTime;
 let installScore;
 let setAutomatic;
-if (work === "pulse-button" || work === "turn-it-and-turn-it") {
-  const score = await import("./button-score.js");
-  installScore = work === "pulse-button"
-    ? () => ({ press: score.strikeBell, setAutomatic: score.setBellAutomatic })
-    : score.turnScore;
-}
 p5.registerAddon((_p5, _prototype, lifecycle) => {
   lifecycle.postsetup = function () {
     instance = this;
@@ -55,18 +49,25 @@ window.setSketchVisible = (visible, automatic) => {
 document.body.style.touchAction = "none";
 const source = "../p5js/artworks/" + work + "/sketch.js";
 const frame = window.frameElement;
-if (frame?.hasAttribute("data-waiting")) {
-  // Two sketches share the main thread. Leave setup until the first has gone.
-  const link = document.createElement("link");
-  link.rel = "modulepreload";
-  link.href = source;
-  link.onload = () => { frame.dataset.fetched = ""; };
-  document.head.append(link);
-  await new Promise(resolve => frame.addEventListener("draw-at-front", resolve, { once: true }));
-}
 try {
+  if (work === "pulse-button" || work === "turn-it-and-turn-it") {
+    const score = await import("./button-score.js");
+    installScore = work === "pulse-button"
+      ? () => ({ press: score.strikeBell, setAutomatic: score.setBellAutomatic })
+      : score.turnScore;
+  }
+  if (frame?.hasAttribute("data-waiting")) {
+    // Two sketches share the main thread. Leave setup until the first has gone.
+    const link = document.createElement("link");
+    link.rel = "modulepreload";
+    link.href = source;
+    link.onload = () => { frame.dataset.fetched = ""; };
+    document.head.append(link);
+    await new Promise(resolve => frame.addEventListener("draw-at-front", resolve, { once: true }));
+  }
   await import(source);
 } catch (error) {
   // A failed speculative fetch gets a fresh document at the front.
-  if (!(error instanceof TypeError && frame?.parentElement?.hidden)) throw error;
+  if (!(error instanceof TypeError && frame)) throw error;
+  if (!frame.parentElement?.hidden) frame.dispatchEvent(new Event("artwork-failed", { bubbles: true }));
 }

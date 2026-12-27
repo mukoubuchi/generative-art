@@ -248,7 +248,7 @@ function mountSketch(work, host, isStar, panel, prepared) {
     }
   }
   function deliverPress() {
-    const child = frame?.contentWindow;
+    const child = frame?.contentDocument?.defaultView;
     if (pendingPress && child?.pressSketchButton && canDraw()) {
       pendingPress = false;
       child.pressSketchButton();
@@ -282,21 +282,27 @@ function mountSketch(work, host, isStar, panel, prepared) {
     if (onCover) progress.status(loaded);
     const running = visible && !document.hidden;
     if (frame) {
-      frame.contentWindow?.setSketchVisible?.(canDraw(), onCover && playing);
+      frame.contentDocument?.defaultView?.setSketchVisible?.(canDraw(), onCover && playing);
       deliverPress();
       return;
     }
     if (!running) return;
     frame = prepared?.frame ?? sketchFrame(work, onCover, isStar);
-    if (!prepared) surface.append(frame);
-    else if (frame.hasAttribute("data-fetched")) {
+    if (!prepared) {
+      frame.addEventListener("load", ({ target }) => {
+        if (!target.contentDocument?.defaultView?.setSketchVisible) {
+          target.dispatchEvent(new Event("artwork-failed", { bubbles: true }));
+        }
+      }, options);
+      surface.append(frame);
+    } else if (frame.hasAttribute("data-fetched")) {
       // Let the ring paint its final position before starting the next drawing.
       const arrived = frame;
       requestAnimationFrame(() => arrived.dispatchEvent(new Event("draw-at-front")));
     }
     prepared = null;
     function read() {
-      const child = frame.contentWindow;
+      const child = frame.contentDocument?.defaultView;
       const state = child?.__ARTWORK_STATE__;
       if (child?.__ARTWORK_READY__ && state) {
         if (!loaded) {
@@ -425,7 +431,14 @@ function mountFilm(work, host, panel, onCover, prepared, syncSwitch) {
   const progress = playbackProgress(panel);
   let visible = false;
   let animation = 0;
+  let notified = false;
+  function notify(type) {
+    if (!onCover || notified) return;
+    notified = true;
+    video.dispatchEvent(new Event(type, { bubbles: true }));
+  }
   function tick() {
+    if (!video.paused && video.currentTime > 0) notify("film-playing");
     progress.position(video.currentTime, onCover ? work.durationSeconds : video.duration);
     if (!video.paused && !video.ended) animation = requestAnimationFrame(tick);
   }
@@ -433,12 +446,18 @@ function mountFilm(work, host, panel, onCover, prepared, syncSwitch) {
     const loaded = video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
     syncSwitch(video, loaded);
     progress.status(loaded, video.error);
+    if (video.error) notify("artwork-failed");
     cancelAnimationFrame(animation);
     tick();
   }
   function playIfVisible() {
-    if (playing && visible && !document.hidden) video.play().catch(sync);
-    else video.pause();
+    if (playing && visible && !document.hidden) {
+      video.play().catch(error => {
+        if (events.signal.aborted) return;
+        if (error.name !== "AbortError") notify("artwork-failed");
+        sync();
+      });
+    } else video.pause();
     sync();
   }
   for (const name of ["loadedmetadata", "canplay", "playing", "play", "pause", "timeupdate", "seeked", "ended", "error", "waiting"]) {
