@@ -37,7 +37,7 @@ export async function buildLanding(root, manifest, quotes, stamp, thumbnailWidth
     const width = Math.min(thumbnailWidth, art.canvas.width);
     const height = Math.round(art.canvas.height * (width / art.canvas.width));
     return { id: art.id, title: art.title, quote: quote.text, source: credit(quote),
-      width, height, clip: clips.get(art.id),
+      width, height, clip: clips.get(art.id), durationSeconds: art.render.durationSeconds,
       src: "../" + thumbnailHref(art), url: "../" + artworkHref(art) };
   });
   const ids = new Set(catalogue.map(work => work.id));

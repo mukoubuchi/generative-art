@@ -55,7 +55,9 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     animation = null,
     hover = false,
     focus = false,
+    held = false,
     inView = true;
+  const touches = new Set();
   let keyboardInput = true;
   let radius = 0,
     base = 0,
@@ -73,7 +75,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     guestSlot = -1;
   }
   function blocked() {
-    return count < 2 || !active || !inView || frozen || document.hidden || reduced.matches || !isPlaying() || hover || focus;
+    return count < 2 || !active || !inView || frozen || document.hidden || reduced.matches || !isPlaying();
   }
   function stopClock() {
     if (timerStart !== null) remaining = Math.max(0, remaining - (performance.now() - timerStart));
@@ -86,10 +88,13 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
   }
   function schedule() {
     stopClock();
+    // Interactions restart the full dwell. Hidden pages keep the time left.
+    const interacting = hover || focus || held || touches.size > 0;
+    if (interacting) remaining = dwell;
     if (!active || frozen || document.hidden || !inView) return;
     if (animation) {
       raf = requestAnimationFrame(tick);
-    } else if (!blocked()) {
+    } else if (!interacting && !blocked()) {
       timerStart = performance.now();
       timer = setTimeout(() => {
         timerStart = null;
@@ -266,6 +271,21 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     if (event.detail.x !== undefined) lastArtworkTouch = event.detail;
     pointerType(event.detail);
   });
+  pane.addEventListener("artwork-hold", event => {
+    held = event.detail;
+    schedule();
+  });
+  // Touch has no persistent hover, including on the film and navigation.
+  pane.addEventListener("pointerdown", event => {
+    if (event.pointerType !== "touch") return;
+    touches.add(event.pointerId);
+    schedule();
+  });
+  for (const type of ["pointerup", "pointercancel"]) {
+    document.addEventListener(type, event => {
+      if (touches.delete(event.pointerId)) schedule();
+    }, true);
+  }
   function pointerType(e) {
     touchInput = e.pointerType === "touch";
     pane.toggleAttribute("data-mouse", !touchInput);
@@ -367,6 +387,8 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     lastArtworkTouch = null;
     hover = false;
     focus = false;
+    held = false;
+    touches.clear();
     pane.removeAttribute("data-mouse");
     well.querySelector("a").removeAttribute("tabindex");
     animation = null;

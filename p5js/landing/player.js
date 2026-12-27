@@ -42,8 +42,8 @@ export function mountPlayer(work, host, panel, isStar, onCover = false) {
     toggle.disabled = false;
     updateSwitch();
     panel.hidden = false;
-    panel.toggleAttribute("data-no-film", live || !work.clip);
-    const stopMedia = live ? mountSketch(work, host, isStar) : work.clip && mountFilm(work, host, panel, (video, loaded) => {
+    panel.toggleAttribute("data-no-film", !live && !work.clip);
+    const stopMedia = live ? mountSketch(work, host, isStar, panel) : work.clip && mountFilm(work, host, panel, onCover, (video, loaded) => {
       if (onCover) return;
       toggle.disabled = !loaded || Boolean(video.error);
       showState(!video.paused);
@@ -56,8 +56,8 @@ export function mountPlayer(work, host, panel, isStar, onCover = false) {
   }
 }
 
-function mountSketch(work, host, isStar) {
-  const onCover = Boolean(host.closest(".work-roll"));
+function mountSketch(work, host, isStar, panel) {
+  const onCover = Boolean(panel);
   const buttonWork = onCover && (work.id === "pulse-button" || work.id === "turn-it-and-turn-it");
   let used = onCover ? false : starPulled;
   function markUsed(value) {
@@ -81,6 +81,51 @@ function mountSketch(work, host, isStar) {
   let visible = false;
   let manualMotion = false;
   const canDraw = () => visible && !document.hidden && (!onCover || playing || manualMotion);
+  const progress = onCover && playbackProgress(panel);
+  const holds = new Set();
+  let loaded = false;
+  let elapsed = 0;
+  let started = null;
+
+  // A press holds the carousel. Only If It Is Hidden also stops its own time.
+  function syncClock() {
+    if (!onCover) return;
+    const now = performance.now();
+    if (started !== null) elapsed += (now - started) / 1000;
+    const stopped = work.id === "if-it-is-hidden" && holds.size > 0;
+    started = loaded && playing && canDraw() && !stopped ? now : null;
+    progress.position(elapsed % work.durationSeconds, work.durationSeconds);
+  }
+  function changeHold(key, down) {
+    const held = holds.size > 0;
+    if (down) holds.add(key);
+    else holds.delete(key);
+    if (held === Boolean(holds.size)) return;
+    syncClock();
+    surface.dispatchEvent(new CustomEvent("artwork-hold", { bubbles: true, detail: !held }));
+  }
+  function releaseAll() {
+    for (const key of holds) changeHold(key, false);
+  }
+  function watchHolds(child) {
+    const doc = child.document;
+    doc.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      event.target.setPointerCapture(event.pointerId);
+      changeHold(event.pointerId, true);
+    }, options);
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      doc.addEventListener(type, event => changeHold(event.pointerId, false), options);
+    }
+    if (work.id === "if-it-is-hidden") {
+      for (const type of ["keydown", "keyup"]) {
+        child.addEventListener(type, event => {
+          if (event.code === "Space") changeHold(event.code, type === "keydown");
+        }, options);
+      }
+    }
+    child.addEventListener("blur", releaseAll, options);
+  }
 
   const guide = document.createElement("span");
   guide.id = "pull-guide";
@@ -126,6 +171,10 @@ function mountSketch(work, host, isStar) {
     }
   }
   function unload() {
+    releaseAll();
+    loaded = false;
+    elapsed = 0;
+    started = null;
     pendingPress = false;
     cancelAnimationFrame(sample);
     frame?.remove();
@@ -135,11 +184,17 @@ function mountSketch(work, host, isStar) {
     guide.style.removeProperty("top");
   }
   function sync() {
+    if (document.hidden) releaseAll();
     if (!desired) {
       unload();
       updateGuide();
+      // The reduced-motion poster is ready for interaction without a frame.
+      if (onCover) progress.status(true);
+      syncClock();
       return;
     }
+    syncClock();
+    if (onCover) progress.status(loaded);
     const running = visible && !document.hidden;
     if (frame) {
       frame.contentWindow?.setSketchVisible?.(canDraw(), onCover && playing);
@@ -160,7 +215,6 @@ function mountSketch(work, host, isStar) {
     frame.src = url.href;
     frame.style.opacity = "0";
     surface.append(frame);
-    let loaded = false;
     function read() {
       const child = frame.contentWindow;
       const state = child?.__ARTWORK_STATE__;
@@ -173,15 +227,22 @@ function mountSketch(work, host, isStar) {
           deliverPress();
           child.document.addEventListener("pointerdown", notifyPointer, options);
           child.document.addEventListener("pointermove", notifyPointer, options);
-          if (!isStar) return;
-          const guideStyle = child.document.createElement("link");
-          guideStyle.rel = "stylesheet";
-          guideStyle.href = new URL("./guide.css", import.meta.url).href;
-          child.document.head.append(guideStyle);
-          const art = child.document.querySelector("#artwork");
-          art.style.position = "relative";
-          art.append(guide);
+          if (onCover) {
+            watchHolds(child);
+            progress.status(true);
+            syncClock();
+          }
+          if (isStar) {
+            const guideStyle = child.document.createElement("link");
+            guideStyle.rel = "stylesheet";
+            guideStyle.href = new URL("./guide.css", import.meta.url).href;
+            child.document.head.append(guideStyle);
+            const art = child.document.querySelector("#artwork");
+            art.style.position = "relative";
+            art.append(guide);
+          }
         }
+        if (started !== null) syncClock();
         if (isStar && !used) {
           const bob = child.readGuideBob();
           guide.style.left = (bob.x / state.logicalSize.width * 100) + "%";
@@ -224,6 +285,10 @@ function mountSketch(work, host, isStar) {
   }, options);
   if (isStar) surface.append(guide);
   updateGuide();
+  if (onCover) {
+    progress.status(!desired);
+    syncClock();
+  }
   const observer = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     sync();
@@ -249,7 +314,25 @@ function timeLabel(seconds) {
   return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
 }
 
-function mountFilm(work, host, panel, syncSwitch) {
+function playbackProgress(panel) {
+  const ready = panel.querySelector(".film-ready");
+  const clock = panel.querySelector(".film-time");
+  const ring = panel.querySelector(".time-ring");
+  return {
+    position(seconds, duration) {
+      const timed = Number.isFinite(duration) && duration > 0;
+      const text = timeLabel(seconds) + (timed ? " / " + timeLabel(duration) : "");
+      if (clock.textContent !== text) clock.textContent = text;
+      ring.style.setProperty("--played", (timed ? 100 * seconds / duration : 0) + "%");
+    },
+    status(loaded, error) {
+      ready.dataset.ready = String(loaded);
+      ready.textContent = error ? "Preview unavailable" : loaded ? "Ready" : "Loading preview";
+    }
+  };
+}
+
+function mountFilm(work, host, panel, onCover, syncSwitch) {
   const video = document.createElement("video");
   video.muted = video.defaultMuted = true;
   video.playsInline = true;
@@ -259,27 +342,17 @@ function mountFilm(work, host, panel, syncSwitch) {
   video.setAttribute("aria-label", work.title);
   const events = new AbortController();
   const options = { signal: events.signal };
-  const ready = panel.querySelector(".film-ready");
-  const clock = panel.querySelector(".film-time");
-  const ring = panel.querySelector(".time-ring");
+  const progress = playbackProgress(panel);
   let visible = false;
   let animation = 0;
-  function position() {
-    const duration = video.duration;
-    const timed = Number.isFinite(duration) && duration > 0;
-    const text = timeLabel(video.currentTime) + (timed ? " / " + timeLabel(duration) : "");
-    if (clock.textContent !== text) clock.textContent = text;
-    ring.style.setProperty("--played", (timed ? 100 * video.currentTime / duration : 0) + "%");
-  }
   function tick() {
-    position();
+    progress.position(video.currentTime, onCover ? work.durationSeconds : video.duration);
     if (!video.paused && !video.ended) animation = requestAnimationFrame(tick);
   }
   function sync() {
     const loaded = video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
     syncSwitch(video, loaded);
-    ready.dataset.ready = String(loaded);
-    ready.textContent = video.error ? "Preview unavailable" : loaded ? "Ready" : "Loading preview";
+    progress.status(loaded, video.error);
     cancelAnimationFrame(animation);
     tick();
   }

@@ -3,6 +3,7 @@ import { chromium } from "playwright";
 import { startStaticServer, THUMBNAIL_HINT_SCALE } from "../lib/render.mjs";
 import { SITE_DIRECTORY } from "../lib/site.mjs";
 import selection from "../landing/selection.json" with { type: "json" };
+import manifest from "../manifest.json" with { type: "json" };
 
 function exposedPoint(card) {
   return card.evaluate(el => {
@@ -13,6 +14,31 @@ function exposedPoint(card) {
       }
     }
   });
+}
+
+async function checkCoverTimes(browser, url) {
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  try {
+    await page.goto(url);
+    const ids = [selection.representatives.all, ...selection.selections.flat(), selection.liveArtwork];
+    const field = page.locator(".roll-stage");
+    for (const id of ids) {
+      if (id === selection.liveArtwork) await page.click("#try-star");
+      else await field.locator('[data-work="' + id + '"] > button').evaluate(button => button.click());
+      assert.equal(await field.getAttribute("data-front"), id);
+      await page.waitForFunction(() => document.querySelector("#film-ready").textContent === "Ready");
+      const seconds = Math.floor(manifest.artworks.find(work => work.id === id).render.durationSeconds);
+      const duration = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+      for (const selector of [".time-ring", ".film-time", ".film-ready"]) {
+        assert.ok(await page.locator("#film-controls " + selector).isVisible(), id + " " + selector);
+      }
+      assert.equal(await page.locator("#film-time").innerText(), "0:00 / " + duration, id);
+      assert.equal(await page.locator("#film-controls .time-ring").evaluate(
+        ring => ring.style.getPropertyValue("--played")), "0%", id);
+    }
+  } finally {
+    await page.close();
+  }
 }
 
 async function checkCover(page, width) {
@@ -147,15 +173,34 @@ async function checkInteractiveWorks(page) {
       await page.waitForTimeout(300);
       assert.equal(await child.evaluate(() => window.__ARTWORK_STATE__.frameIndex), paused);
       await toggle.click();
+      await page.waitForFunction(() => !document.querySelector("#film-time").textContent.startsWith("0:00 / "));
       await canvas.hover();
       await page.mouse.down();
       await child.waitForFunction(() => window.__ARTWORK_STATE__.held);
       const stopped = await child.evaluate(() => window.__ARTWORK_STATE__.frameIndex);
-      await page.waitForTimeout(150);
+      const clock = page.locator("#film-controls .time-ring");
+      const progress = () => clock.evaluate(el => el.style.getPropertyValue("--played"));
+      const frozen = await progress();
+      assert.ok(parseFloat(frozen) > 0);
+      await page.waitForTimeout(4700);
+      assert.equal(await progress(), frozen);
       assert.equal(await child.evaluate(() => window.__ARTWORK_STATE__.frameIndex), stopped);
       await page.mouse.up();
       await child.waitForFunction(n => window.__ARTWORK_STATE__.frameIndex !== n, stopped);
+      await page.waitForTimeout(3500);
+      assert.equal(await field.getAttribute("data-front"), id);
+      assert.equal(await field.getAttribute("data-moving"), "false");
+      assert.ok(parseFloat(await progress()) > parseFloat(frozen));
+      const release = await page.evaluate(() => performance.now());
+      await page.mouse.move(1, 1);
+      await page.waitForFunction(() => document.querySelector(".roll-stage").dataset.moving === "true",
+        undefined, { timeout: 6000 });
+      const delay = await page.evaluate(() => performance.now()) - release;
+      assert.ok(delay >= 4400, "Turn after leaving the work took " + delay + " ms");
+      await page.waitForFunction(() => document.querySelector(".roll-stage").dataset.moving === "false");
       await toggle.click();
+      await field.locator('[data-work="' + id + '"] > button').evaluate(button => button.click());
+      await frame.locator("canvas").waitFor();
     } else {
       await toggle.click();
       await canvas.hover();
@@ -336,13 +381,18 @@ async function checkTouch(browser, url) {
     assert.equal(await field.getAttribute("data-front"), still);
     await toggle.tap();
     assert.equal(await toggle.innerText(), "Playing");
-    // Keep tapping the former bell position while the automatic turn passes under it.
+    // Each tap gives the bell a fresh dwell after the finger lifts.
     await field.scrollIntoViewIfNeeded();
     const box = await bell.boundingBox();
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 4; i++) {
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
       await page.waitForTimeout(400);
     }
+    await page.waitForTimeout(3200);
+    assert.equal(await field.getAttribute("data-front"), still);
+    assert.equal(await field.getAttribute("data-moving"), "false");
+    await page.waitForFunction(() => document.querySelector(".roll-stage").dataset.front === "homo-bulla"
+      && document.querySelector(".roll-stage").dataset.moving === "false", undefined, {timeout: 4000});
     assert.equal(await field.getAttribute("data-front"), "homo-bulla");
     assert.equal(await field.getAttribute("data-moving"), "false");
     await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.05);
@@ -354,6 +404,7 @@ async function checkTouch(browser, url) {
 const server = await startStaticServer(SITE_DIRECTORY);
 const browser = await chromium.launch();
 try {
+  await checkCoverTimes(browser, server.baseUrl + "/" + selection.path + "/index.html");
   await checkPlaybackResume(browser, server.baseUrl + "/" + selection.path + "/index.html");
   for (const width of [1280, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 800 } });
