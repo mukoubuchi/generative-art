@@ -51,11 +51,11 @@ export function thumbnailAlt(artwork) {
   return artwork.title;
 }
 
-/**
- * What the site calls itself to anything outside the page: the index's title, the end of
- * every artwork page's title, and the site name a link preview shows.
- */
+/** The name on link previews and at the end of every artwork page's title. */
 export const SITE_NAME = "Generative Art";
+
+/** The gallery index describes the collection in the browser tab and in search results. */
+export const GALLERY_TITLE = `${SITE_NAME} — A Gallery of p5.js Works & Aphorisms`;
 
 /** What the index says about itself, to a search result and to a link preview alike. */
 const SITE_DESCRIPTION = "Generative works in p5.js, each paired with an aphorism in English. "
@@ -468,7 +468,7 @@ export function renderIndexPage(manifest, quoteCatalog, build) {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     ${buildStamp(build)}
-    <title>${escapeHtml(SITE_NAME)}</title>
+    <title>${escapeHtml(GALLERY_TITLE)}</title>
     ${renderShareMetadata({
       url: manifest.defaults.siteBaseUrl,
       title: SITE_NAME,

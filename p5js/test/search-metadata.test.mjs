@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { P5JS_DIRECTORY, loadCatalog, validateManifest } from "../lib/catalog.mjs";
 import {
+  GALLERY_TITLE,
   SHARE_IMAGE,
   SHARE_MOUNT,
   SITE_NAME,
@@ -35,7 +36,7 @@ const SITE = manifest.defaults.siteBaseUrl;
 const built = await mkdtemp(join(tmpdir(), "generative-art-metadata-"));
 const pages = new Map();
 let sitemap;
-let selectedPageAddress;
+let exhibition;
 // Whether each address the sitemap lists is a page the build actually wrote. Settled here,
 // while the build is still on disk.
 const served = new Map();
@@ -45,8 +46,7 @@ try {
   for (const artwork of manifest.artworks) {
     pages.set(artwork.id, await readFile(resolve(built, artworkHref(artwork), "index.html"), "utf8"));
   }
-  const exhibit = await readFile(resolve(built, selection.path, "index.html"), "utf8");
-  [selectedPageAddress] = canonicals(exhibit);
+  exhibition = await readFile(resolve(built, selection.path, "index.html"), "utf8");
   sitemap = await readFile(resolve(built, "sitemap.xml"), "utf8");
   for (const address of locations(sitemap)) {
     const file = resolve(built, address.slice(SITE.length), "index.html");
@@ -55,6 +55,8 @@ try {
 } finally {
   await rm(built, { recursive: true, force: true });
 }
+
+const allPages = [...pages.values(), exhibition];
 
 function quoteFor(artwork) {
   return quoteCatalog.quotes.find((quote) => quote.id === artwork.quoteIds[0]);
@@ -139,11 +141,17 @@ test("an artwork page names, as its own address, the address its post links to",
 });
 
 test("every page has a title of its own, and an artwork's is the manifest's name for it", () => {
-  const titles = [...pages.values()].map(titleOf);
-  assert.equal(titles.length, manifest.artworks.length + 1);
+  const titles = allPages.map(titleOf);
+  assert.equal(titles.length, manifest.artworks.length + 2);
   assert.equal(new Set(titles).size, titles.length, "two pages share a title");
 
-  assert.equal(titleOf(pages.get("the gallery index")), SITE_NAME);
+  const index = pages.get("the gallery index");
+  assert.equal(titleOf(index), GALLERY_TITLE);
+  assert.notEqual(titleOf(index), SITE_NAME);
+  assert.ok(headOf(index).includes(`<title>${escapeHtml(GALLERY_TITLE)}</title>`));
+  assert.deepEqual(meta(index, "property", "og:title"), [SITE_NAME]);
+  assert.deepEqual(meta(index, "property", "og:site_name"), [SITE_NAME]);
+
   for (const artwork of manifest.artworks) {
     const page = pages.get(artwork.id);
     assert.equal(titleOf(page), `${artwork.title} — ${SITE_NAME}`);
@@ -179,7 +187,7 @@ test("the sitemap lists every page once, by the address that page names itself",
   assert.ok(sitemap.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
   assert.ok(sitemap.includes('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'));
 
-  const expected = [...pages.values()].flatMap(canonicals).concat(selectedPageAddress);
+  const expected = allPages.flatMap(canonicals);
   assert.equal(expected.length, manifest.artworks.length + 2);
   assert.deepEqual(sitemapProblems(locations(sitemap), expected), []);
 
@@ -193,7 +201,7 @@ test("the sitemap lists every page once, by the address that page names itself",
 test("the sitemap check says no to a sitemap that is wrong", () => {
   // Without these, the check above could pass by never complaining. Each sample is the
   // real list of pages with one fault put into it.
-  const expected = [...pages.values()].flatMap(canonicals).concat(selectedPageAddress);
+  const expected = allPages.flatMap(canonicals);
   const [first, second] = expected;
 
   assert.deepEqual(sitemapProblems([...expected, second], expected), [`listed twice: ${second}`]);
