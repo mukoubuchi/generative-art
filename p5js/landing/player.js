@@ -31,6 +31,8 @@ function sketchFrame(work, onCover, isStar) {
   }
   frame.src = url.href;
   frame.style.opacity = "0";
+  // The cover handles flicks until the sketch can take over the gesture.
+  if (onCover && !isStar) frame.style.pointerEvents = "none";
   return frame;
 }
 
@@ -193,6 +195,14 @@ function mountSketch(work, host, isStar, panel, prepared) {
   }
   function watchHolds(child) {
     const doc = child.document;
+    // Touch actions stop at the frame boundary. Keep both axes for the
+    // star's drag and for a finger holding time still in If It Is Hidden.
+    const scroll = !isStar && work.id !== "if-it-is-hidden";
+    for (const node of [doc.documentElement, doc.body, doc.querySelector("canvas")]) {
+      node.style.touchAction = scroll ? "pan-y pinch-zoom" : "pinch-zoom";
+      if (scroll) node.style.overscrollBehavior = "auto";
+    }
+    if (!isStar) frame.dispatchEvent(new Event("artwork-frame", { bubbles: true }));
     doc.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
       event.target.setPointerCapture(event.pointerId);
@@ -315,6 +325,7 @@ function mountSketch(work, host, isStar, panel, prepared) {
           child.document.addEventListener("pointermove", notifyPointer, options);
           if (onCover) {
             watchHolds(child);
+            frame.style.removeProperty("pointer-events");
             progress.status(true);
             syncClock();
           }

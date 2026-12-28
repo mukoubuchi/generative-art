@@ -55,6 +55,7 @@
   isolation: isolate;
   width: min(100%, 760px);
   margin: auto;
+  touch-action: pan-y pinch-zoom;
 }
 .roll-track {
   position: absolute;
@@ -144,7 +145,6 @@
   width: 100%;
   z-index: 1;
   pointer-events: auto;
-  touch-action: none;
 }
 .roll-card .art-surface {
   width: 100%;
@@ -154,7 +154,6 @@
   position: absolute;
   inset: 0;
   z-index: 1;
-  touch-action: none;
 }
 .roll-card .art-surface iframe {
   width: calc(100% * var(--front-scale));

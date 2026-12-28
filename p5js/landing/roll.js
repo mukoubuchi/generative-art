@@ -334,6 +334,71 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
   }
   buttons[0].onclick = () => stepBy(-1);
   buttons[1].onclick = () => stepBy(1);
+  let flick = null;
+  let suppressTap = false;
+  // A frame receives its own touch sequence. Measure both paths in cover
+  // CSS pixels, even when the canvas is scaled down inside a card.
+  function watchFlick(surface, frame) {
+    surface.addEventListener("touchstart", event => {
+      flick = null;
+      if (event.touches.length !== 1 || event.target.closest(".live-star")) return;
+      const finger = event.touches[0];
+      const rect = frame?.getBoundingClientRect();
+      const scale = frame ? rect.width / frame.contentWindow.innerWidth : 1;
+      const x = (rect?.left ?? 0) + finger.clientX * scale;
+      if (x < 24 || innerWidth - x < 24) return;
+      flick = {
+        id: finger.identifier, x: finger.clientX, y: finger.clientY,
+        scale, time: event.timeStamp, moving: false
+      };
+    }, { passive: true });
+    function track(event) {
+      const end = event.type === "touchend";
+      if (!flick) return;
+      const finger = event.changedTouches[0];
+      if (event.touches.length !== (end ? 0 : 1) || finger.identifier !== flick.id) {
+        flick = null;
+        return;
+      }
+      const dx = (finger.clientX - flick.x) * flick.scale;
+      const dy = (finger.clientY - flick.y) * flick.scale;
+      const ms = event.timeStamp - flick.time;
+      const distance = Math.abs(dx);
+      // Scaled touch coordinates can differ by a fraction of a pixel at 45°.
+      const horizontal = distance > Math.abs(dy) + 0.5;
+      // Limit the initial rest, not the duration of a moving thumb.
+      if (!flick.moving && ms > 240) {
+        flick = null;
+        return;
+      }
+      if (!end) {
+        // Leave the first tremor free so the page can still scroll vertically.
+        const movement = Math.hypot(dx, dy);
+        if (movement >= 2 && horizontal && event.cancelable) event.preventDefault();
+        if (movement >= 12) {
+          if (horizontal) flick.moving = true;
+          else flick = null;
+        }
+        return;
+      }
+      flick = null;
+      if (!horizontal || distance < 32 || distance < 0.25 * ms) return;
+      suppressTap = true;
+      // Finish dispatching the touch before removing the artwork frame.
+      setTimeout(() => stepBy(dx < 0 ? 1 : -1), 0);
+    }
+    surface.addEventListener("touchmove", track, { passive: false });
+    surface.addEventListener("touchend", track, { passive: true });
+    surface.addEventListener("touchcancel", () => { flick = null; }, { passive: true });
+  }
+  watchFlick(field);
+  field.addEventListener("artwork-frame", ({ target }) => watchFlick(target.contentDocument, target));
+  field.addEventListener("click", event => {
+    if (suppressTap && event.detail > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
   pane.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
@@ -391,7 +456,11 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     },
     true,
   );
-  document.addEventListener("pointerdown", () => inputMode(false), true);
+  document.addEventListener("pointerdown", event => {
+    suppressTap = false;
+    if (!event.isPrimary) flick = null;
+    inputMode(false);
+  }, true);
   document.addEventListener(
     "pointermove",
     (e) => {
@@ -470,6 +539,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     focus = false;
     held = false;
     touches.clear();
+    flick = null;
     pane.removeAttribute("data-mouse");
     well.querySelector("a").removeAttribute("tabindex");
     animation = null;

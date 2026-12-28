@@ -555,6 +555,112 @@ async function checkPlaybackResume(browser, url) {
   }
 }
 
+async function checkFlick(browser, url) {
+  const page = await browser.newPage({
+    hasTouch: true, isMobile: true, reducedMotion: "reduce", viewport: { width: 390, height: 844 }
+  });
+  try {
+    const input = await page.context().newCDPSession(page);
+    const field = page.locator(".roll-stage");
+    const front = () => field.getAttribute("data-front");
+    // Observe the native move after the card or its frame has handled it.
+    await page.addInitScript(() => {
+      if (window === top) window.moves = [];
+      window.addEventListener("touchmove", event => top.moves.push(event.defaultPrevented), { passive: true });
+    });
+    // The path gives offsets in CSS pixels and times from first contact.
+    // CDP timestamps keep the pace independent of the speed of the runner.
+    let clock = Date.now() / 1000;
+    async function swipe(path, beforeLift) {
+      const box = await field.locator('button[aria-pressed="true"]').boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await page.evaluate(() => { window.moves.length = 0; });
+      const duration = path.at(-1)[2] + 10;
+      const start = Math.max(clock, Date.now() / 1000);
+      clock = start + (duration + 20) / 1000;
+      const send = (type, ms, touchPoints) => input.send("Input.dispatchTouchEvent", {
+        type, timestamp: start + ms / 1000, touchPoints
+      });
+      await send("touchStart", 0, [{ x, y }]);
+      for (const [dx, dy, ms] of path) await send("touchMove", ms, [{ x: x + dx, y: y + dy }]);
+      if (beforeLift) await beforeLift();
+      await send("touchEnd", duration, []);
+      return page.evaluate(() => new Promise(resolve => setTimeout(() => resolve(window.moves), 0)));
+    }
+    await page.goto(url);
+    await page.evaluate(() => document.fonts.ready);
+    const first = selection.representatives.all, second = selection.selections[0][0];
+    assert.equal(await front(), first);
+    const left = await swipe([[-80, 0, 110]]);
+    assert.equal(await front(), second, "A left flick selects the next work");
+    assert.equal(left[0], true, "The cover claims the first horizontal move");
+    assert.equal(await page.locator("#film-switch").innerText(), "Paused");
+    // Keep a real frame at the front with its input handlers still missing.
+    const path = "**/if-it-is-hidden/sketch.js";
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const loading = page.waitForRequest(path);
+    await page.route(path, async route => {
+      await gate;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await page.locator("#film-switch").tap();
+      await loading;
+      await field.scrollIntoViewIfNeeded();
+      await swipe([[-80, 0, 110]]);
+      assert.equal(await front(), selection.selections[0][1], "A flick crosses a loading sketch");
+    } finally {
+      release();
+    }
+    await swipe([[80, 0, 110]]);
+    assert.equal(await front(), second);
+    await field.frameLocator("iframe").locator("canvas").waitFor();
+    await page.waitForFunction(() => document.querySelector(".roll-stage iframe").style.opacity === "1");
+    await field.scrollIntoViewIfNeeded();
+    const drift = await swipe([[0, -16, 300], [0, -24, 450], [0, -30, 600]], async () => {
+      const held = await field.locator("iframe").evaluate(async f => {
+        // Give the browser a chance to dispatch pointercancel for a pan.
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return f.contentWindow.__ARTWORK_STATE__.held;
+      });
+      assert.equal(held, true, "A vertical drift keeps time stopped in If It Is Hidden");
+    });
+    assert.equal(drift[0], false);
+    const arc = await swipe([[24, -16, 40], [65, -24, 120], [106, -16, 190], [130, 0, 230]]);
+    assert.equal(await front(), first, "A thumb arc over the running sketch selects the previous work");
+    assert.equal(arc[0], true, "The frame claims the first horizontal move");
+    await swipe([[-110, -110, 210]]);
+    assert.equal(await front(), first, "Diagonal movement leaves the selection alone");
+    await swipe([[-150, 0, 530]]);
+    assert.equal(await front(), first, "A drag after a long press leaves the selection alone");
+    await swipe([[-40, 0, 130], [-100, 0, 330], [-160, 0, 540]]);
+    assert.equal(await front(), second, "A continuous 550 ms flick advances one work");
+    await field.frameLocator("iframe").locator("canvas").waitFor();
+    await page.waitForFunction(() => document.querySelector(".roll-stage iframe").style.opacity === "1");
+    await swipe([[120, -84, 190]]);
+    assert.equal(await front(), first, "A tilted right flick selects the previous work");
+    await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+    // Chromium can coalesce a one-pixel wobble. Also deliver that sample
+    // explicitly during the real touch sequence, before the native pan.
+    await page.evaluate(() => {
+      window.addEventListener("touchstart", event => {
+        const { identifier, target, clientX, clientY } = event.touches[0];
+        const point = new Touch({ identifier, target, clientX: clientX + 1, clientY });
+        target.dispatchEvent(new TouchEvent("touchmove", {
+          bubbles: true, cancelable: true, touches: [point], changedTouches: [point]
+        }));
+      }, { once: true });
+    });
+    const vertical = await swipe([[1, 0, 10], [0, -110, 110]]);
+    assert.ok(vertical.length >= 2 && vertical.every(prevented => !prevented), "A tremor leaves vertical scrolling free");
+    await page.waitForFunction(() => scrollY > 0);
+    assert.equal(await front(), first, "A vertical swipe scrolls the page");
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkTouch(browser, url) {
   const page = await browser.newPage({hasTouch: true, isMobile: true, viewport: {width: 390, height: 664}});
   try {
@@ -757,6 +863,7 @@ try {
   }
   await checkTurnLegend(browser, server.baseUrl + "/" + selection.path + "/index.html");
   await checkTouch(browser, server.baseUrl + "/" + selection.path + "/index.html");
+  await checkFlick(browser, url);
 } finally {
   await browser.close();
   await server.close();
