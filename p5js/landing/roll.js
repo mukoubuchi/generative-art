@@ -70,6 +70,9 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     raf = 0,
     lastTime = null,
     waiting = true,
+    waited = 0,
+    film = null,
+    position = 0,
     elapsed = 0,
     timerStart = null,
     width = 0;
@@ -99,6 +102,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     if (!waiting || animation || !active) return;
     stopClock();
     waiting = false;
+    if (event.type === "film-playing") film = event.target;
     if (event.type !== "artwork-failed") elapsed = 0;
     schedule();
   }
@@ -113,8 +117,32 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
   function blocked() {
     return count < 2 || !active || !inView || frozen || document.hidden || reduced.matches || !isPlaying();
   }
+  // A looping film seeks back to the start. Keep the origin on the
+  // previous lap even after the playhead has advanced on the new one.
+  pane.addEventListener("seeking", event => {
+    if (event.target === film && film.currentTime < position) position -= film.duration;
+  }, true);
+  function filmProgress(span) {
+    if (film.error) return span;
+    // The playhead can slip back slightly when the buffer runs dry.
+    return Math.min(span, 1000 * Math.max(0, film.currentTime - position));
+  }
+  function checkFilm() {
+    const span = performance.now() - timerStart;
+    const played = filmProgress(span);
+    if (elapsed + played >= dwell || waited + span - played >= loadLimit) {
+      if (!blocked()) turn(selected + 1);
+    } else {
+      raf = requestAnimationFrame(checkFilm);
+    }
+  }
   function stopClock() {
-    if (timerStart !== null) elapsed += performance.now() - timerStart;
+    if (timerStart !== null) {
+      const span = performance.now() - timerStart;
+      const played = film ? filmProgress(span) : span;
+      elapsed += played;
+      waited += waiting ? span : span - played;
+    }
     timerStart = null;
     clearTimeout(timer);
     timer = 0;
@@ -122,20 +150,29 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     raf = 0;
     lastTime = null;
   }
+  function resetDwell() {
+    elapsed = 0;
+    waited = 0;
+  }
   function schedule() {
     stopClock();
     // Interactions restart the full dwell. Hidden pages keep the time left.
     const interacting = hover || focus || held || touches.size > 0;
-    if (interacting) elapsed = 0;
+    if (interacting) resetDwell();
     if (!active || frozen || document.hidden || !inView) return;
     if (animation) {
       raf = requestAnimationFrame(tick);
     } else if (!interacting && !blocked()) {
       timerStart = performance.now();
+      if (film) {
+        position = film.currentTime;
+        raf = requestAnimationFrame(checkFilm);
+        return;
+      }
       timer = setTimeout(() => {
         timerStart = null;
         if (!blocked()) turn(selected + 1);
-      }, Math.max(0, (waiting ? loadLimit : dwell) - elapsed));
+      }, Math.max(0, waiting ? loadLimit - waited : dwell - elapsed));
     }
   }
   function draw() {
@@ -375,7 +412,7 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
     holdFocus(event.relatedTarget);
   });
   playbackChanges.addEventListener("change", () => {
-    if (isPlaying()) elapsed = 0;
+    if (isPlaying()) resetDwell();
     schedule();
   });
   document.addEventListener("visibilitychange", schedule);
@@ -474,7 +511,8 @@ export function makeRoll({ works, guest, stage, well, gallerySwitch, reduced, ch
       if (!animation) {
         stopClock();
         waiting = true;
-        elapsed = 0;
+        film = null;
+        resetDwell();
         if (!visiting) restoreSlot();
         selected = index;
         phase = index;

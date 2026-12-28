@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { chromium } from "playwright";
 import { startStaticServer, THUMBNAIL_HINT_SCALE } from "../lib/render.mjs";
 import { SITE_DIRECTORY } from "../lib/site.mjs";
@@ -415,12 +417,27 @@ async function checkPreload(browser, url) {
 
 async function checkFirstTurn(browser, url, mode) {
   const page = await browser.newPage();
+  const splitFilm = mode === "interrupted" || mode === "stepback";
   let release;
   const held = new Promise(resolve => { release = resolve; });
   try {
     if (mode === "denied") {
       await page.addInitScript(() => {
         HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+      });
+    } else if (splitFilm) {
+      // Serve a playable prefix, then hold the next range until the film runs dry.
+      const film = await readFile(join(SITE_DIRECTORY, selection.path, "clips", "KanizsaSquare.mp4"));
+      const split = Math.floor(film.length / 3);
+      await page.route("**/KanizsaSquare.mp4", async route => {
+        const start = Number(/^bytes=(\d+)-/.exec(route.request().headers().range)?.[1] ?? 0);
+        if (start >= split) await held;
+        const end = start < split ? split : film.length;
+        await route.fulfill({
+          status: 206, contentType: "video/mp4",
+          headers: { "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end - 1}/${film.length}` },
+          body: film.subarray(start, end),
+        });
       });
     } else {
       await page.route("**/KanizsaSquare.mp4", async route => {
@@ -440,7 +457,11 @@ async function checkFirstTurn(browser, url, mode) {
             timing.turn = performance.now();
             return;
           }
-          if (ring.querySelector("video")?.currentTime > 0) timing.started ??= performance.now();
+          const film = ring.querySelector("video");
+          if (film?.currentTime > 0) {
+            timing.started ??= performance.now();
+            timing.position = film.currentTime;
+          }
         }
         requestAnimationFrame(sample);
       }
@@ -453,15 +474,47 @@ async function checkFirstTurn(browser, url, mode) {
       await page.waitForTimeout(4900);
       assert.equal(await timing.evaluate(t => t.turn), undefined, "Turned before playback began");
       release();
+    } else if (splitFilm) {
+      await page.waitForFunction(() => {
+        const film = document.querySelector(".roll-stage video");
+        return film?.currentTime > 0.5 && film.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+      });
+      if (mode === "stepback") {
+        // Reproduce WebKit's half-millisecond retreat just after a release.
+        await page.locator(".roll-stage video").evaluate(film => {
+          const hold = detail => film.dispatchEvent(new CustomEvent("artwork-hold", { bubbles: true, detail }));
+          hold(true);
+          Object.defineProperty(film, "currentTime", { configurable: true, value: film.currentTime + 0.0005 });
+          hold(false);
+          delete film.currentTime;
+          window.opening.releasedAt = film.currentTime;
+        });
+        await page.waitForTimeout(4900);
+        assert.equal(await timing.evaluate(t => t.turn), undefined, "Turned during a small step back");
+      } else {
+        await page.waitForTimeout(1200);
+      }
+      release();
+    } else if (mode === "stalled") {
+      // A visit to the artwork restarts even the limit on waiting for data.
+      await page.waitForTimeout(2000);
+      await page.locator(".roll-card[data-work='kanizsa-square']").hover();
+      await page.locator(".work-roll").evaluate(roll => {
+        roll.addEventListener("pointerleave", () => { window.opening.left = performance.now(); }, { once: true });
+      });
+      await page.mouse.move(1, 1);
     }
     await page.waitForFunction(t => t.turn !== undefined, timing,
       { timeout: mode === "stalled" ? 24000 : 9000 });
-    const { arrival, started, turn } = await timing.jsonValue();
-    if (mode === "delayed") {
+    const { arrival, started, turn, position, left, releasedAt = 0 } = await timing.jsonValue();
+    if (splitFilm) {
+      assert.ok(position - releasedAt >= 4.4, "Film time at the turn after buffering: " + (position - releasedAt));
+    } else if (mode === "delayed") {
       assert.ok(turn - started >= 4400, "Time after first motion: " + (turn - started) + " ms");
     } else {
       assert.equal(started, undefined);
-      assert.ok(turn - arrival >= (mode === "stalled" ? 14900 : 4400), mode + ": " + (turn - arrival) + " ms");
+      const delay = turn - (mode === "stalled" ? left : arrival);
+      assert.ok(delay >= (mode === "stalled" ? 14900 : 4400), mode + ": " + delay + " ms");
     }
   } finally {
     release();
@@ -560,6 +613,7 @@ const server = await startStaticServer(SITE_DIRECTORY);
 const browser = await chromium.launch();
 try {
   const url = server.baseUrl + "/" + selection.path + "/index.html";
+  await Promise.all(["interrupted", "stepback"].map(mode => checkFirstTurn(browser, url, mode)));
   await Promise.all(["delayed", "failed", "denied", "stalled"].map(mode => checkFirstTurn(browser, url, mode)));
   await checkPreload(browser, server.baseUrl + "/" + selection.path + "/index.html");
   await checkCoverTimes(browser, server.baseUrl + "/" + selection.path + "/index.html");
