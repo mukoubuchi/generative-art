@@ -528,6 +528,11 @@ ${ICON_SPRITE}
           <p class="masthead__epigraph-text">${quoteMark("masthead__quote-mark")}${escapeHtml(EPIGRAPH.text)}</p>
           <cite class="masthead__cite">—&nbsp;<b>${escapeHtml(EPIGRAPH.author)}</b>, ${escapeHtml(publicSource(EPIGRAPH))}</cite>
         </blockquote>
+        <a class="exhibition-entry" href="${selection.path}/">
+          <span>Enter the exhibition${RULE}</span>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
+        </a>
       </div>
       <!-- The face, and it looks towards the pointer. The script writes the direction here
            as custom properties and the stylesheet does the rest; with no script, or with

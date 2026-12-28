@@ -65,6 +65,31 @@ test("every category representative belongs to its category and cover slots are 
   assert.ok(featured.every(id => ids.includes(id)));
 });
 
+test("the gallery and the exhibition link to each other in the built HTML", async () => {
+  const root = await mkdtemp(join(tmpdir(), "gallery-entry-"));
+  try {
+    await buildSite(manifest, quoteCatalog, { directory: root, thumbnails: false });
+    const gallery = await readFile(join(root, "index.html"), "utf8");
+    const links = [...gallery.matchAll(/<a\b[^>]* href="([^"]+)"[^>]*>.*?<\/a>/gsu)];
+    const entries = links.filter(([, href]) => href === `${selection.path}/`);
+    assert.equal(entries.length, 1, "one link to the exhibition");
+    const [[entry, href]] = entries;
+    assert.equal(entry.replace(/<[^>]+>/gu, "").trim(), "Enter the exhibition");
+    assert.doesNotMatch(entry, /\btarget=/u);
+    const heading = gallery.indexOf("<h1");
+    const quote = gallery.indexOf("</blockquote>");
+    const firstCard = gallery.indexOf('<li class="card"');
+    assert.ok(heading >= 0 && heading < quote && quote < entries[0].index && entries[0].index < firstCard);
+
+    const exhibition = await readFile(join(root, href, "index.html"), "utf8");
+    const back = exhibition.match(/<a href="([^"]+)">Visit the live gallery/u);
+    assert.equal(back?.[1], "../");
+    assert.equal(await readFile(join(root, href, back[1], "index.html"), "utf8"), gallery);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("the built exhibition and gallery carry identical ordered titles, quotations, sources, links and photographs", async () => {
   const root = await mkdtemp(join(tmpdir(),"art-landing-"));
   try {

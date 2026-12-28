@@ -7,6 +7,47 @@ import { SITE_DIRECTORY } from "../lib/site.mjs";
 import selection from "../landing/selection.json" with { type: "json" };
 import manifest from "../manifest.json" with { type: "json" };
 
+async function checkGalleryEntry(browser, baseUrl, width, height) {
+  const mobile = width === 390;
+  const page = await browser.newPage({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile });
+  const gallery = baseUrl + "/";
+  const exhibition = gallery + selection.path + "/";
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    // The test server serves files. Pages also serves index.html at each directory URL.
+    for (const url of [gallery, exhibition]) {
+      await page.route(url, route => route.continue({ url: url + "index.html" }));
+    }
+    await page.goto(gallery);
+    const entry = page.getByRole("link", { name: "Enter the exhibition", exact: true });
+    assert.ok(await entry.isVisible(), "The exhibition link is hidden");
+    const image = page.locator(".card:first-child.is-revealed .card__image");
+    await image.evaluate(async img => {
+      await img.decode();
+      await Promise.all(img.getAnimations().map(animation => animation.finished));
+    });
+    const box = await entry.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44, "Small exhibition link");
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height,
+      "Exhibition link outside the first screen");
+    const first = await image.boundingBox();
+    assert.ok(first && first.y < height && first.y + first.height > 0 && first.x < width && first.x + first.width > 0,
+      "First artwork outside the first screen");
+
+    const follow = link => mobile ? link.tap() : link.click();
+    await follow(entry);
+    await page.waitForURL(exhibition);
+    await page.locator(".roll-stage").waitFor();
+    await follow(page.getByRole("link", { name: "Visit the live gallery" }));
+    await page.waitForURL(gallery);
+    await entry.waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 function exposedPoint(card) {
   return card.evaluate(el => {
     const r = el.getBoundingClientRect();
@@ -743,6 +784,8 @@ async function checkTouch(browser, url) {
 const server = await startStaticServer(SITE_DIRECTORY);
 const browser = await chromium.launch();
 try {
+  await checkGalleryEntry(browser, server.baseUrl, 1440, 900);
+  await checkGalleryEntry(browser, server.baseUrl, 390, 844);
   const url = server.baseUrl + "/" + selection.path + "/index.html";
   await Promise.all(["interrupted", "stepback"].map(mode => checkFirstTurn(browser, url, mode)));
   await Promise.all(["delayed", "failed", "denied", "stalled"].map(mode => checkFirstTurn(browser, url, mode)));

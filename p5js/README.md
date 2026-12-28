@@ -1015,7 +1015,7 @@ npm run preview
 
 `npm run site` builds `site/`: an index page generated from the manifest, the artwork pages copied with their repository paths intact, the thumbnails and share images, a sitemap, the pinned copies of p5.js and three.js, and the two license files. Build outputs stay outside version control. Use `--clean` to rebuild the whole output directory.
 
-The exhibition at `landing/` uses the same artwork records, quotations and thumbnails. Its categories, representatives, cover rows and additional playback selections are in `landing/selection.json`. The build verifies the selected MP4 files against their source fingerprints and copies them from `films/` to `site/landing/clips/`. Review and commit these files together with their checksums. After a change to a selected work, its capture settings, shared rendering code, fonts or browser dependencies, refresh the films from `p5js/` with the standard renderer:
+The exhibition at `landing/` uses the same artwork records, quotations and thumbnails. Follow "Enter the exhibition" below the opening quotation on the gallery home page to visit it. Its categories, representatives, cover rows and additional playback selections are in `landing/selection.json`. The build verifies the selected MP4 files against their source fingerprints and copies them from `films/` to `site/landing/clips/`. Review and commit these files together with their checksums. After a change to a selected work, its capture settings, shared rendering code, fonts or browser dependencies, refresh the films from `p5js/` with the standard renderer:
 
 ```bash
 npm run render -- --landing
