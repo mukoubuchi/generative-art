@@ -93,27 +93,52 @@ async function checkCover(page, width) {
   assert.ok(await next.evaluate(el => el === document.activeElement));
   await page.keyboard.press("Tab");
 
-  // Measure from the end of the manual turn, with the pointer still on the arrow.
+  // Let the previous work run long enough to detect a carried-over dwell.
+  await page.waitForFunction(() => !document.querySelector("#film-time").textContent.startsWith("0:00 / "));
   await previous.hover();
-  const timing = await field.evaluateHandle(ring => {
-    const times = {};
-    const observer = new MutationObserver(() => {
-      if (ring.dataset.moving === "false") times.start = performance.now();
-      else if (times.start !== undefined) {
-        times.delay = performance.now() - times.start;
-        observer.disconnect();
+  // Tab can leave the page scrolling. Wait for the page and arrow to settle.
+  const arrow = await previous.evaluateHandle(button => ({ button, still: 0 }));
+  await page.waitForFunction(state => {
+    const { x, y } = state.button.getBoundingClientRect();
+    const position = [scrollX, scrollY, x, y].join();
+    state.still = state.position === position ? state.still + 1 : 0;
+    state.position = position;
+    return state.still >= 2;
+  }, arrow);
+  await arrow.dispose();
+  const timing = await previous.evaluateHandle(button => {
+    const ring = document.querySelector(".roll-stage");
+    const result = { left: false };
+    button.addEventListener("pointerdown", () => {
+      button.addEventListener("pointerleave", () => { result.left = true; }, { once: true });
+    }, { once: true });
+    ring.addEventListener("film-playing", ({ target: film }) => {
+      const start = film.currentTime;
+      // Sample before the ring checks the clock. Turning unloads the film.
+      function sample() {
+        if (ring.dataset.moving === "true") {
+          result.turned = true;
+          return;
+        }
+        result.played = film.currentTime - start;
+        if (result.played > 6) result.turned = false;
+        else requestAnimationFrame(sample);
       }
-    });
-    observer.observe(ring, {attributes: true, attributeFilter: ["data-moving"]});
-    return times;
+      sample();
+    }, { once: true });
+    return result;
   });
   await previous.click();
   await settled(expected[0]);
+  assert.ok(!await timing.evaluate(t => t.left) && await previous.evaluate(el => el.matches(":hover")),
+    "Pointer left the previous arrow during the manual turn");
   await previous.hover({ position: { x: 15, y: 18 } });
-  await page.waitForFunction(times => times.delay !== undefined, timing, { timeout: 6000 });
-  const delay = await timing.evaluate(times => times.delay);
+  await page.waitForFunction(t => t.left || t.turned !== undefined, timing);
+  const { left, turned, played } = await timing.jsonValue();
   await timing.dispose();
-  assert.ok(delay >= 4400, "Turn after using the arrow took " + delay + " ms");
+  assert.ok(!left, "Pointer left the previous arrow before the automatic turn");
+  assert.ok(turned, "No turn after " + played + " s of playback with the pointer on the arrow");
+  assert.ok(played >= 4.4, "Turn after using the arrow took " + played + " s of playback");
   await settled(expected[1]);
   assert.ok(await previous.evaluate(el => el.matches(":hover")));
   await page.mouse.move(1, 1);
