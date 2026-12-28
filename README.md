@@ -91,6 +91,7 @@ The artworks began as Processing and py5 sketches. All 25 have been ported to p5
 | [Increased by One](p5js/artworks/increased-by-one/) | Past contours gather into a new form whose added frequency becomes part of the next gathering, rendered as an MP4 |
 | [The Second Statement](p5js/artworks/second-statement/) | A pencil of nonmeeting lines changes its appearance while keeping its incidences, rendered as an MP4 |
 | [If It Is Hidden](p5js/artworks/if-it-is-hidden/) | A cherry blossom and a chrysanthemum that no frame contains move through one speckled sheet and leave it as it was, rendered as an MP4 |
+| [Acts as One](p5js/artworks/acts-as-one/) | Neighbours trade places along a line of light. Four cuts give the line five spinning worlds. Close the cuts and the worlds turn as one, rendered as an MP4 |
 
 See [p5js/README.md](p5js/README.md) for rendering, dry runs, the English aphorism policy, source notes, and the nightly publishing workflow.
 

@@ -18,5 +18,5 @@ export const NUMBER_WORDS = [
   "fifty-one", "fifty-two", "fifty-three", "fifty-four", "fifty-five", "fifty-six",
   "fifty-seven", "fifty-eight", "fifty-nine", "sixty", "sixty-one", "sixty-two",
   "sixty-three", "sixty-four", "sixty-five", "sixty-six", "sixty-seven", "sixty-eight", "sixty-nine",
-  "seventy"
+  "seventy", "seventy-one"
 ];

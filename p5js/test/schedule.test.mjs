@@ -70,7 +70,8 @@ const AWAITING_SCHEDULE = [
   "not-in-the-field",
   "increased-by-one",
   "second-statement",
-  "if-it-is-hidden"
+  "if-it-is-hidden",
+  "acts-as-one"
 ];
 
 test("every artwork is scheduled, or named as still waiting for a date", async () => {

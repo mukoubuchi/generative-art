@@ -700,7 +700,7 @@ try {
       ]);
       return { gallery, page };
     });
-    assert.equal(comparison.page.length, 70);
+    assert.equal(comparison.page.length, 71);
     assert.deepEqual(comparison.page, comparison.gallery);
     await page.evaluate(plan => {
       const catalogue = JSON.parse(document.querySelector("#catalogue").textContent);
@@ -715,7 +715,7 @@ try {
           rows.set(row, values);
         }
       };
-      if (catalogue.length !== 70) throw Error("Catalogue size");
+      if (catalogue.length !== 71) throw Error("Catalogue size");
       const buttons = [...document.querySelectorAll("[data-filter]")];
       for (let index = 0; index < 2 ** buttons.length; index++) {
         const mask = index ^ (index >> 1);
@@ -729,7 +729,7 @@ try {
         if (!rep.hidden) cards.push(rep.dataset.id);
         if (selected.length === 1 && rep.dataset.id !== plan.representatives[selected[0]]) throw Error("Incorrect representative");
         if (JSON.stringify(cards.sort()) !== JSON.stringify(expected.sort())) throw Error("Incorrect cards for mask " + mask);
-        if (document.querySelector("#filter-count").textContent !== expected.length + " of 70 works") throw Error("Incorrect count");
+        if (document.querySelector("#filter-count").textContent !== expected.length + " of 71 works") throw Error("Incorrect count");
         if (document.querySelector("#filter-empty").hidden !== Boolean(expected.length)) throw Error("Incorrect empty message");
         rowsAgree(document.querySelector("#sheet-grid"));
       }
@@ -737,7 +737,7 @@ try {
     await page.click("#filter-clear");
     await page.reload();
     await page.waitForSelector("#gallery-heading");
-    assert.equal(await page.locator("#sheet-grid article:visible").count(), 70);
+    assert.equal(await page.locator("#sheet-grid article:visible").count(), 71);
     await page.click("#gallery-switch");
     await page.waitForSelector("#hero-stage");
     await page.goBack();

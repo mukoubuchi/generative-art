@@ -18,7 +18,7 @@ const ids = works.map(art => art.id);
 const groups = selection.categories;
 
 test("category membership is complete, unique, and refers to present works", () => {
-  const counts = {Static:4, Interactive:11, Motion:66, "2D":59, "3D":11, Illusion:8, Recursive:8};
+  const counts = {Static:4, Interactive:11, Motion:67, "2D":60, "3D":11, Illusion:8, Recursive:8};
   assert.deepEqual(Object.keys(groups), Object.keys(counts));
   for (const [group, members] of Object.entries(groups)) {
     assert.equal(members.length, counts[group], group);
@@ -89,7 +89,7 @@ test("the built exhibition and gallery carry identical ordered titles, quotation
       work.url.slice(3), work.src.slice(3), escapeHtml(work.title), escapeHtml(work.quote),
       escapeHtml(work.source).replace("\u00a0", "&nbsp;")
     ]);
-    assert.equal(gallery.length,70);
+    assert.equal(gallery.length,71);
     assert.deepEqual(exhibition,gallery);
     assert.match(page, /name="build"/u);
     assert.match(page, /name="description"/u);

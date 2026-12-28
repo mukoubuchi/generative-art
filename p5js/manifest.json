@@ -1425,6 +1425,21 @@
         "durationSeconds": 24,
         "scale": 2
       }
+    },
+    {
+      "id": "acts-as-one",
+      "title": "Acts as One",
+      "entry": "p5js/artworks/acts-as-one/index.html",
+      "interactivePath": "acts-as-one/",
+      "canvas": { "width": 680, "height": 680 },
+      "quoteIds": ["hayek-fields-of-vision"],
+      "thumbnail": { "frame": 472 },
+      "render": {
+        "kind": "video",
+        "artifact": "exports/p5js/ActsAsOne.mp4",
+        "durationSeconds": 24,
+        "scale": 2
+      }
     }
   ]
 }

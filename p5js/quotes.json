@@ -1256,6 +1256,17 @@
         "publicDomain": true,
         "sourceUrl": "https://dl.ndl.go.jp/pid/859394/1/70"
       }
+    },
+    {
+      "id": "hayek-fields-of-vision",
+      "text": "The whole acts as one market, not because any of its members survey the whole field, but because their limited individual fields of vision sufficiently overlap…",
+      "lang": "en",
+      "author": "F. A. Hayek",
+      "source": "The Use of Knowledge in Society",
+      "year": 1945,
+      "publicDomain": true,
+      "sourceUrl": "https://www.econlib.org/library/Essays/hykKnw.html",
+      "rendering": "Original English, The American Economic Review, 35(4), p. 526. The ellipsis marks an omitted ending. The public-domain assessment is limited to the United States."
     }
   ]
 }
