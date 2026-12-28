@@ -856,7 +856,7 @@ body:focus-visible {
 }
 
 .rule use {
-  stroke-width: 0.5;
+  stroke-width: 0;
   stroke-dasharray: 0 122;
   transition:
     stroke-dasharray 320ms var(--ease-turn),
